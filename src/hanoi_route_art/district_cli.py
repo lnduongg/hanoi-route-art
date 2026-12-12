@@ -78,7 +78,7 @@ def prepare_layers(args):
 
 
 def prepare(args):
-    if getattr(args,'engine',None)=='v5' and args.routing_profile=='v52' and not getattr(args,'no_map_cache',False):
+    if getattr(args,'engine',None)=='v5' and args.routing_profile in ('v52','v53') and not getattr(args,'no_map_cache',False):
         from .prepared_cache import load_or_prepare
         return load_or_prepare(args,_prepare_uncached)
     return _prepare_uncached(args)
@@ -310,7 +310,8 @@ def run_command(args):
         planned_at = perf_counter()
         profile = dict(decode_seconds=0.,routing_seconds=0.,draw_seconds=0.,
                        encode_seconds=0.,audio_seconds=0.,reused_frames=0,scene_resets=0,
-                       contours_reused=0,wide_retries=0,approx_reused=0,repaired_intervals=0)
+                       contours_reused=0,wide_retries=0,approx_reused=0,repaired_intervals=0,
+                       shape_accepted=0)
         def save_timing(render_seconds):
             (directory/"timing.json").write_text(json.dumps({
                 "engine":args.engine,"routing_profile":args.routing_profile if args.engine=="v5" else None,
@@ -346,7 +347,7 @@ def run_command(args):
                 previous = None
                 last_signature,last_evaluation = None,None
                 contour_cache.clear()
-                if args.engine=="v5" and args.routing_profile=="v52":
+                if args.engine=="v5" and args.routing_profile in ("v52","v53"):
                     last_contours = None
             previous_camera = camera
             if not history or history[-1]!=district.name:
@@ -372,7 +373,7 @@ def run_command(args):
                     if last_contours is not None:
                         change = contour_change(last_contours,contours)
                         reset = change>=.65
-                        if args.routing_profile=="v52":
+                        if args.routing_profile in ("v52","v53"):
                             from .v52_engine import scene_reset
                             reset = scene_reset(last_contours,contours,change)
                         if reset:
@@ -384,8 +385,10 @@ def run_command(args):
                     if last_evaluation is not None and signature==last_signature:
                         t,r,m = last_evaluation
                         fresh = dict(m,contours_reused=len(t),wide_retries=0)
-                        if args.routing_profile=="v52":
+                        if args.routing_profile in ("v52","v53"):
                             fresh.update(approx_reused=0,repaired_intervals=0)
+                        if args.routing_profile=="v53":
+                            fresh["shape_accepted"] = 0
                         evaluation = (t,r,fresh)
                         reused = True
                         profile["reused_frames"] += 1
@@ -397,6 +400,7 @@ def run_command(args):
                         profile["wide_retries"] += evaluation[2]["wide_retries"]
                         profile["approx_reused"] += evaluation[2].get("approx_reused",0)
                         profile["repaired_intervals"] += evaluation[2].get("repaired_intervals",0)
+                        profile["shape_accepted"] += evaluation[2].get("shape_accepted",0)
                     last_contours,last_signature,last_evaluation = contours,signature,evaluation
                 else:
                     evaluation = evaluate(district,contours,previous)
@@ -459,8 +463,8 @@ def run_command(args):
 
 
 def validate_engine_options(args):
-    if args.routing_profile=="v52" and args.engine!="v5":
-        raise ValueError("V5.2 requires --engine v5")
+    if args.routing_profile in ("v52","v53") and args.engine!="v5":
+        raise ValueError("V5.2/V5.3 require --engine v5")
     if not 1<=args.canvases<=60 or not 0<=args.shortlist<=5 or not 1<=args.samples<=9:
         raise ValueError("Canvas count must be 1-60, shortlist 0-5, samples 1-9")
 
@@ -477,9 +481,9 @@ def add_district_commands(sub):
     common.add_argument("--no-boundaries",action="store_true",help="hide main map boundaries, not panel locator")
     common.add_argument("--invert",action="store_true")
     common.add_argument("--engine",choices=("v2","v3","v4","v5"),default="v3")
-    common.add_argument("--routing-profile",choices=("fast","balanced","quality","v52"),default="balanced",
-                        help="V5 only: fast, balanced, quality, or experimental V5.2 coherence")
-    common.add_argument("--no-map-cache",action="store_true",help="V5.2: bypass prepared graph cache")
+    common.add_argument("--routing-profile",choices=("fast","balanced","quality","v52","v53"),default="balanced",
+                        help="V5 only: fast, balanced, quality, v52, or v53 (Fast-first shape quality)")
+    common.add_argument("--no-map-cache",action="store_true",help="V5.2/V5.3: bypass prepared graph cache")
     common.add_argument("--canvases",type=int,default=20,help="Candidate cameras per district (maximum)")
     common.add_argument("--shortlist",type=int,default=1,help="V3 extra candidates per district beyond the fixed camera")
     common.add_argument("--samples",type=int,default=3,help="V3/V4 sample frames per block")
