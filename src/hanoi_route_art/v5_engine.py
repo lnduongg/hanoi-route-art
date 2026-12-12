@@ -118,7 +118,7 @@ def repair_gaps(router, points, steps, old, closed):
     return output
 
 
-def route_contour(router, coords, closed, old=frozenset(), fast=False):
+def route_contour(router, coords, closed, old=frozenset(), fast=False, *, shape_first=False):
     coords = np.asarray(coords,dtype=float)
     if len(coords)<2:
         return ContinuousResult([],0.,0,0)
@@ -126,7 +126,7 @@ def route_contour(router, coords, closed, old=frozenset(), fast=False):
         coords = np.vstack((coords,coords[0]))
     points = resample_contour(coords,router.spacing)
     n = len(points)-1
-    width,k = (2,4) if fast else (5,8)
+    width,k = (5,8) if shape_first else ((2,4) if fast else (5,8))
     ds,ids = router.tree.query(points,k=min(k,len(router.nodes)))
     ds = np.asarray(ds).reshape(len(points),-1)
     ids = np.asarray(ids).reshape(len(points),-1)
@@ -144,7 +144,9 @@ def route_contour(router, coords, closed, old=frozenset(), fast=False):
                 if closed and j==n and s.first is not None:
                     return [(s.first,float(np.linalg.norm(router.xy[s.first]-points[j])))]
                 return candidates[j]
-            for hop,factor in ((1,1.1),(1,1.9),(2,2.1),(3,2.5)):
+            # Shape-first explores multiple destinations before discarding wider corridors.
+            hops = ((1,1.1),(1,1.9),(2,2.1),(3,2.5))
+            for hop,factor in hops:
                 j = min(i+hop,n)
                 dests = destinations(j)
                 key = (s.node,j,factor,tuple(node for node,_ in dests))
@@ -160,11 +162,12 @@ def route_contour(router, coords, closed, old=frozenset(), fast=False):
                                 and edge_key(s.step.lines[-1])==edge_key(parts[0]) else 0.)
                     layers[j].append(State(node,s.first,s.cost+cost+reversal,s,
                                            Step(i,j,s.node,node,parts,length)))
-                if found:
+                if found and (not shape_first or (hop==1 and len(found)>=min(3,len(dests)))):
                     break
             missing = float(np.linalg.norm(points[i+1]-points[i]))
             for node,snap in (destinations(i+1) or [(None,0.)]):
-                layers[i+1].append(State(node,s.first,s.cost+9*missing+4*router.spacing+2*snap,s,
+                penalty = (18*missing+8*router.spacing) if shape_first else (9*missing+4*router.spacing)
+                layers[i+1].append(State(node,s.first,s.cost+penalty+2*snap,s,
                                          Step(i,i+1,s.node,node,(),0.,True)))
         layers[i] = []
     if not layers[n]:
@@ -190,6 +193,9 @@ def breaks(result, closed):
 def choose_v5(router, targets, bounds, previous=None, angle=0., fast=False,
               profile='quality', contour_cache=None):
     """Fast: one narrow beam. Balanced: selective wide retry. Quality: original V5."""
+    if profile == 'v53':
+        from .v53_engine import choose_v53
+        return choose_v53(router, targets, bounds, previous, angle, fast, contour_cache)
     if profile == 'v52':
         from .v52_engine import choose_v52
         return choose_v52(router, targets, bounds, previous, angle, fast, contour_cache)
