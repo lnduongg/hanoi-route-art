@@ -1,0 +1,10 @@
+[map]
+name = "hanoi_urban_walk_5000"
+center = [21.0200, 105.8300]
+distance_m = 5000
+viewport_width_m = 8000
+[route]
+spacing_m = 180
+tolerance_m = 50
+avoid_dead_ends = true
+lazy_costs = false

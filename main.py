@@ -169,4 +169,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if len(sys.argv) > 1:
+        from src.hanoi_route_art.cli import main as engine_main
+        engine_main()
+    else:
+        main()
