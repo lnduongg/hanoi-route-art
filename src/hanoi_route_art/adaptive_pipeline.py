@@ -15,7 +15,7 @@ def pools_for(project,args):
         for pool in pools.values():
             for view in pool:
                 view.engine = "v5"
-                view.show_fit = args.routing_profile!="v52" or project.debug
+                view.show_fit = args.routing_profile not in ("v52","v53") or project.debug
     print(f"[{args.engine.upper()}] {sum(map(len,pools.values()))} candidate cameras across {len(pools)} districts",flush=True)
     return pools
 
