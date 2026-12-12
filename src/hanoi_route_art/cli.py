@@ -8,7 +8,10 @@ from .config import PRESETS, OUTPUT_DIR, load_preset
 def map_command(args):
     from .map_engine import load_map, road_edges
     preset = load_preset(args.preset)
-    graph, _, bounds = load_map(preset,download=True,pbf=args.pbf,boundary_file=args.boundary)
+    graph, _, bounds = load_map(
+        preset, download=True, pbf=args.pbf, source_pbf=args.source_pbf,
+        boundary_file=args.boundary, prepare_only=args.no_render
+    )
     if not args.no_render:
         from .renderer import render
         render(road_edges(graph),[],[],bounds,OUTPUT_DIR/f"{preset.key}_map.png")
@@ -78,8 +81,10 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command",required=True)
     pmap = sub.add_parser("map",help="prepare a map and optional preview")
     pmap.add_argument("--preset",choices=PRESETS,default="urban")
-    pmap.add_argument("--pbf",type=Path,help="local Hanoi-area PBF extract (full_hanoi only)")
-    pmap.add_argument("--boundary",type=Path,help="local EPSG:4326 boundary GeoJSON, with --pbf")
+    source = pmap.add_mutually_exclusive_group()
+    source.add_argument("--pbf",type=Path,help="already-extracted Hanoi-area PBF (full_hanoi only)")
+    source.add_argument("--source-pbf",type=Path,help="regional/country PBF to extract locally (full_hanoi only)")
+    pmap.add_argument("--boundary",type=Path,help="local Hanoi boundary GeoJSON, with either PBF option")
     pmap.add_argument("--no-render",action="store_true")
     pmap.set_defaults(handler=map_command)
     pimage = sub.add_parser("image",help="render contours from a single image")

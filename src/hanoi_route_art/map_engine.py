@@ -49,17 +49,21 @@ def boundary_for(preset, download, boundary_file=None):
     return frame, checked_polygon(frame)
 
 
-def load_map(preset, *, download=False, pbf=None, boundary_file=None):
+def load_map(preset, *, download=False, pbf=None, source_pbf=None, boundary_file=None, prepare_only=False):
     import osmnx as ox
     initialize()
-    if (pbf is not None or boundary_file is not None) and not preset.boundary_osmid:
+    if pbf is not None and source_pbf is not None:
+        raise ValueError("Use either --pbf or --source-pbf, not both")
+    offline = pbf is not None or source_pbf is not None
+    if (offline or boundary_file is not None) and not preset.boundary_osmid:
         raise ValueError("PBF and boundary options are only for full_hanoi")
-    if boundary_file is not None and pbf is None:
-        raise ValueError("--boundary requires --pbf")
-    if pbf is not None and not Path(pbf).is_file():
-        raise FileNotFoundError(pbf)
+    if boundary_file is not None and not offline:
+        raise ValueError("--boundary requires --pbf or --source-pbf")
+    for path in (pbf, source_pbf, boundary_file):
+        if path is not None and not Path(path).is_file():
+            raise FileNotFoundError(path)
     if preset.graph_path.exists():
-        if pbf is not None or boundary_file is not None:
+        if offline or boundary_file is not None:
             raise ValueError("Map cache already exists; move it aside before importing a new source")
         print(f"[MAP] Loading saved map: {preset.graph_path}")
         graph = ox.io.load_graphml(filepath=preset.graph_path)
@@ -71,17 +75,31 @@ def load_map(preset, *, download=False, pbf=None, boundary_file=None):
             raise FileNotFoundError(f"{preset.graph_path} missing. Run the map command for {preset.key} first.")
         frame = None
         if preset.boundary_osmid:
-            frame, polygon = boundary_for(preset, True, boundary_file)
-            if pbf is not None:
+            # Offline mode never fetches a boundary or calls Overpass.
+            frame, polygon = boundary_for(preset, not offline, boundary_file)
+            if offline:
+                if polygon is None:
+                    raise FileNotFoundError(
+                        f"Offline mode needs {preset.boundary_path} or --boundary <Hanoi GeoJSON>"
+                    )
                 if not hasattr(ox.graph, "graph_from_pbf"):
                     raise RuntimeError("PBF import requires OSMnx 2.2 or newer")
-                print("[MAP] Importing a local Hanoi-area PBF extract")
+                if source_pbf is not None:
+                    from .offline_map import extract_highways
+                    pbf = extract_highways(source_pbf, polygon.bounds, MAP_DIR, preset.name)
+                print(f"[MAP] Importing local PBF: {pbf}", flush=True)
                 graph = ox.graph.graph_from_pbf(pbf, network_type=NETWORK_TYPE,
                                                 simplify=False, retain_all=True)
+                if graph.number_of_edges() == 0:
+                    raise RuntimeError("No walkable roads in PBF")
+                print("[MAP] Trimming graph to Hanoi administrative polygon...", flush=True)
                 graph = ox.truncate.truncate_graph_polygon(graph, polygon)
+                if graph.number_of_edges() == 0:
+                    raise RuntimeError("No walkable roads inside Hanoi boundary")
+                print("[MAP] Retaining largest component and simplifying...", flush=True)
                 graph = ox.truncate.largest_component(graph, strongly=False)
                 graph = ox.simplification.simplify_graph(graph)
-                if boundary_file is not None:
+                if boundary_file is not None and Path(boundary_file).resolve() != preset.boundary_path.resolve():
                     frame[["geometry"]].to_file(preset.boundary_path, driver="GeoJSON")
             else:
                 print("[MAP] Large Hanoi relation download via Overpass; may take substantial time/RAM")
@@ -98,6 +116,7 @@ def load_map(preset, *, download=False, pbf=None, boundary_file=None):
                                               simplify=True, retain_all=False)
         if graph.number_of_edges() == 0:
             raise RuntimeError("No walkable road edges found")
+        print("[MAP] Saving GraphML (large graphs may take time)...", flush=True)
         temp = preset.graph_path.with_suffix(".tmp.graphml")
         try:
             ox.io.save_graphml(graph, filepath=temp)
@@ -108,6 +127,9 @@ def load_map(preset, *, download=False, pbf=None, boundary_file=None):
     if graph.number_of_edges() == 0:
         raise RuntimeError("Empty road graph")
     print(f"[MAP] {graph.number_of_nodes():,} nodes, {graph.number_of_edges():,} directed edges")
+    if prepare_only:
+        print("[MAP] Preparation complete; projection deferred to rendering.", flush=True)
+        return graph, None, None
     graph = ox.projection.project_graph(graph, to_crs=CRS)
     polygon = checked_polygon(frame.to_crs(CRS)) if frame is not None else None
     if polygon is None:

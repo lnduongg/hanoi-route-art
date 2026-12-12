@@ -28,13 +28,34 @@ uv run python main.py map --preset full_hanoi --no-render
 uv run python main.py image --preset full_hanoi --input data/input/bad_apple_frame.png
 ```
 
-Omit `--no-render` for a map preview. Full-city Overpass acquisition is large and may fail or exhaust RAM. Retained HTTP responses can be reused. If a download fails, avoid repeatedly retrying. An alternative with OSMnx 2.2 is a local **Hanoi-area PBF extract**, not the entire Vietnam file:
+Omit `--no-render` for a map preview. Full-city Overpass acquisition is large and may fail or exhaust RAM. Prefer offline acquisition for full Hanoi.
+
+## Offline acquisition (recommended for full Hanoi)
+
+Download the Vietnam PBF from [Geofabrik](https://download.geofabrik.de/asia/vietnam.html). Keep it under `data/maps/`. Also keep the previously downloaded `data/maps/hanoi_full_walk_boundary.geojson` (or supply a correct Hanoi administrative boundary using `--boundary`).
 
 ```powershell
-uv run python main.py map --preset full_hanoi --pbf data/maps/hanoi.osm.pbf --no-render
+uv run --with osmium==4.4.0 python main.py map --preset full_hanoi --source-pbf data/maps/vietnam-261211.osm.pbf --no-render
+uv run python main.py image --preset full_hanoi --input data/input/bad_apple_frame.png
 ```
 
-The PBF option fetches the Hanoi boundary unless a local correct boundary GeoJSON is supplied with `--boundary`. If the PBF importer requires an additional optional dependency, install it per OSMnx's documentation. Move an existing graph cache aside before importing a replacement. The largest connected walking network is retained, so isolated roads are omitted. City-wide downloads and PBF imports require real-data validation. Contour pieces outside the administrative boundary are clipped; no artificial boundary lines are added. Far-from-road waypoints can be skipped. Local loops and gaps remain possible.
+Replace the dated filename with your actual download. The first command may need Internet to install the temporary pyosmium dependency via uv. The extraction and graph import themselves do not use Overpass or Nominatim. The source PBF is read-only. The extractor streams node IDs within a padded boundary bounding box, selects highway ways touching these nodes, and uses pyosmium's BackReferenceWriter to restore all required referenced nodes. OSMnx then applies the walking filter, trims to the administrative polygon, retains the largest connected component, and simplifies the graph. Extremely long ways with no node inside the padded bounding box can be missed. This is a road-network extract, not a complete administrative OSM extract.
+
+The local road PBF is cached under `data/maps/hanoi_full_walk_extract_<fingerprint>.osm.pbf`; the fingerprint is based on source path, size, mtime, and bounding box. The completed extract is reusable if graph import is interrupted. Outputs are published only after successful writes. Progress counts are not percentages. Actual extraction duration and RAM usage depend on the data and machine. If `hanoi_full_walk.graphml` already exists, use the image command directly or move that cache aside before reimporting.
+
+For an existing small Hanoi-area PBF extract, skip the extraction pass:
+
+```powershell
+uv run --with osmium==4.4.0 python main.py map --preset full_hanoi --pbf data/maps/hanoi.osm.pbf --no-render
+```
+
+Both offline modes require a saved/local boundary and OSMnx 2.2+. Isolated roads are omitted. Contour pieces outside the administrative boundary are clipped; no artificial boundary lines are added. Far-from-road waypoints can be skipped; local loops and gaps remain possible.
+
+Run the PBF fixture test with the optional dependency:
+
+```powershell
+uv run --with osmium==4.4.0 python -m unittest discover -s tests -v
+```
 
 Use `--invert` to reverse the foreground, or omit `--input` for a generated star. Output: `output/<image_stem>_<preset>.png` and `output/<image_stem>_<preset>_debug.png`, at 1920 x 1280. Yellow lines appear only in debug images.
 
