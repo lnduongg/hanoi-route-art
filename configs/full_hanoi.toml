@@ -1,0 +1,10 @@
+[map]
+name = "hanoi_full_walk"
+boundary_osmid = "R1903516"
+padding = 1.04
+[route]
+spacing_m = 600
+tolerance_m = 250
+avoid_dead_ends = true
+lazy_costs = true
+max_snap_m = 1800

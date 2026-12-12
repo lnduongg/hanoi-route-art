@@ -1,0 +1,26 @@
+[map]
+background = "#101820"
+water = "#132D3D"
+show_roads = true
+show_water = true
+show_boundaries = true
+show_district_names = true
+show_road_names = true
+boundary_color = "#A1B3C5"
+boundary_width = 2
+[roads]
+major_color = "#62727F"
+local_color = "#455460"
+minor_color = "#303D47"
+major_width = 2
+local_width = 1
+minor_width = 1
+[labels]
+color = "#A0B0BF"
+font_size = 15
+district_size = 21
+min_length = 90
+max_roads = 40
+[route]
+color = "#60A5FA"
+width = 4

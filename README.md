@@ -1,0 +1,140 @@
+# Hanoi Route Art
+
+Real-world street networks as outline art. This engine converts image contours to connected walking routes using OpenStreetMap. It is a single-image prototype, not yet a complete video converter.
+
+## Setup
+
+Install Python 3.13 and uv. From the repository root:
+
+```powershell
+uv sync --locked
+uv run python -m unittest discover -s tests -v
+```
+
+## Map presets
+
+| Preset | Coverage | Drawing viewport |
+|---|---|---|
+| urban | 10 x 10 km around central Hanoi | 8 x 5.33 km |
+| extended | 20 x 20 km around central Hanoi | 16 x 10.67 km |
+| full_hanoi | Administrative OSM relation R1903516 | Fixed 3:2 interior art viewport, with full-city overview |
+
+The existing urban GraphML is reused. The map command downloads only if a matching GraphML does not exist. The image command requires a saved map.
+
+```powershell
+uv run python main.py map --preset urban
+uv run python main.py image --preset urban --input data/input/bad_apple_frame.png
+uv run python main.py map --preset full_hanoi --no-render
+uv run python main.py image --preset full_hanoi --input data/input/bad_apple_frame.png
+```
+
+Omit `--no-render` for a map preview. Full-city Overpass acquisition is large and may fail or exhaust RAM. Prefer offline acquisition for full Hanoi.
+
+## Offline acquisition (recommended for full Hanoi)
+
+Download the Vietnam PBF from [Geofabrik](https://download.geofabrik.de/asia/vietnam.html). Keep it under `data/maps/`. Also keep the previously downloaded `data/maps/hanoi_full_walk_boundary.geojson` (or supply a correct Hanoi administrative boundary using `--boundary`).
+
+```powershell
+uv run --with osmium==4.4.0 python main.py map --preset full_hanoi --source-pbf data/maps/vietnam-261211.osm.pbf --no-render
+uv run python main.py image --preset full_hanoi --input data/input/bad_apple_frame.png
+```
+
+Replace the dated filename with your actual download. The first command may need Internet to install the temporary pyosmium dependency via uv. The extraction and graph import themselves do not use Overpass or Nominatim. The source PBF is read-only. The extractor streams node IDs within a padded boundary bounding box, selects highway ways touching these nodes, and uses pyosmium's BackReferenceWriter to restore all required referenced nodes. OSMnx then applies the walking filter, trims to the administrative polygon, retains the largest connected component, and simplifies the graph. Extremely long ways with no node inside the padded bounding box can be missed. This is a road-network extract, not a complete administrative OSM extract.
+
+The local road PBF is cached under `data/maps/hanoi_full_walk_extract_<fingerprint>.osm.pbf`; the fingerprint is based on source path, size, mtime, and bounding box. The completed extract is reusable if graph import is interrupted. Outputs are published only after successful writes. Progress counts are not percentages. Actual extraction duration and RAM usage depend on the data and machine. If `hanoi_full_walk.graphml` already exists, use the image command directly or move that cache aside before reimporting.
+
+For an existing small Hanoi-area PBF extract, skip the extraction pass:
+
+```powershell
+uv run --with osmium==4.4.0 python main.py map --preset full_hanoi --pbf data/maps/hanoi.osm.pbf --no-render
+```
+
+Both offline modes require a saved/local boundary and OSMnx 2.2+. Isolated roads are omitted. Contour pieces outside the administrative boundary are clipped; no artificial boundary lines are added. Far-from-road waypoints can be skipped; local loops and gaps remain possible.
+
+Run the PBF fixture test with the optional dependency:
+
+```powershell
+uv run --with osmium==4.4.0 python -m unittest discover -s tests -v
+```
+
+Use `--invert` to reverse the foreground, or omit `--input` for a generated star. Urban and extended output: `output/<image_stem>_<preset>.png` and `output/<image_stem>_<preset>_debug.png`, at 1920 x 1280. Yellow lines appear only in debug images.
+
+### Full Hanoi composition
+
+The city boundary is irregular: mapping the entire video rectangle to its bounding box loses parts of the silhouette. The full_hanoi image command now finds a large, approximately maximal, fixed 3:2 art viewport completely inside the administrative polygon, with a 500 m margin and road-node occupancy used to break size ties. The viewport is independent of the image. Waypoint spacing and tolerance scale with the smaller canvas. The original graph, city overview and valid road routing are retained. The existing boundary GeoJSON is required.
+
+```powershell
+uv run python main.py image --preset full_hanoi --input data/input/bad_apple_frame.png
+```
+
+By default, the same computed routes are rendered twice:
+- `output/bad_apple_frame_full_hanoi_fit.png` and `_fit_debug.png`: entire city.
+- `output/bad_apple_frame_full_hanoi_fit_zoom.png` and `_fit_zoom_debug.png`: fixed zoom of the art viewport plus 12% padding.
+
+The old outputs are preserved. Use `--view city` or `--view art` to save only the desired pair. The overview uses thinner, dimmer background roads. The inset rectangle is not drawn in any image. The art may occupy only part of the city overview; this is the unavoidable trade-off of fitting a rectangular canvas inside an irregular boundary without using neighboring provinces or distorting the image. Sparse roads and long detours can still affect accuracy, and extreme detours can extend outside the zoom. No new map download is required for an existing GraphML and boundary.
+
+## District edition — integrated B.11–B.14 / early video preview
+
+The new district commands reuse the saved full-Hanoi GraphML and city boundary. They use the 12 historical urban district regions as represented in the **2020** geoBoundaries VNM ADM2 dataset (boundary ID VNM-ADM2-81297802; source OCHA ROAP, Government of Viet Nam; CC BY 3.0 IGO). This is a historical artistic layout, not current administrative geography or a verified June 2025 snapshot. The pinned full-resolution GeoJSON is downloaded once (not Overpass), cached locally, and checked for exactly 12 valid, named, geographically consistent polygons. The actual download and district matching still require real-data acceptance. If download fails, download the pinned [GeoJSON](https://github.com/wmgeolab/geoBoundaries/raw/9469f09/releaseData/gbOpen/VNM/ADM2/geoBoundaries-VNM-ADM2.geojson) and pass its local path with `--boundary-source`. Do not substitute a different dataset under the same attribution.
+
+### One command: compare, plan and render
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24
+```
+
+The engine extracts strict district subgraphs from the existing full-Hanoi graph in memory, chooses a fixed interior canvas with road-density scoring for each district, renders stable background maps with road names and district boundaries, scores two sampled frames per 4-second block in all usable districts, selects a sequence by dynamic programming (12-point switch penalty), and renders the chosen districts at the requested FPS. It outputs a silent 1920x1080 MP4 with a Vietnamese district panel, actual score and length, history and a district locator. This is a preview, not yet production audio/video export. The 4-second blocks are not detected scene cuts. A district may still score poorly on intermediate frames; selection is based on the two samples rather than every frame. Low scores remain visible.
+
+Output: `output/districts/bad_apple_25s_144f_24fps_cinematic_v2/`:
+- `first_frame/comparison.png`, individual district PNGs, `scores.csv`, `failures.json`;
+- `samples.csv` and `plan.json` with actual candidate scores, selected blocks and failed districts;
+- `preview.mp4` (silent, hard cuts at block transitions) and `frames.csv` with actual per-frame scores, coverage and gap counts.
+
+Use `--duration 0` for the entire remaining source, but start with a short preview: setup and routing across 12 districts are not benchmarked and full video processing can take substantial time. `--plan-only` skips video rendering. `--fps 24` or `--fps 30` gives smoother motion; omitting FPS uses source FPS capped at 60. Sequential decoding avoids unnecessary seeks during rendering. V2 output folders use a suffix so prior results are preserved. Higher FPS increases the number of frames to route; `--block-seconds 4` and `--switch-penalty 12` are experimental defaults. Assumes constant source FPS and a decodable MP4. The original source video/audio is not included or modified.
+
+### Optional comparison only
+
+```powershell
+uv run python main.py district compare --input data/input/bad_apple_frame.png
+uv run python main.py district compare --input data/input/bad_apple_frame.png --style debug
+```
+
+Both commands support `--districts dong_da cau_giay hoan_kiem` for a subset, `--no-road-labels`, `--no-boundaries` (main map only), `--invert`, and `--water <local-polygon.geojson>`. Without the optional water file, water is not drawn or invented. The map uses actual walking-graph roads, not Google tiles or a complete car-road layer. Labels are chosen once per district camera, major/local roads are distinguished, shared boundaries are unioned, and the route is drawn above labels. The panel always attributes historical boundaries. Check Vietnamese glyphs on the actual system. Style TOML files can be edited without changing routing.
+
+Strict routing excludes edges whose full geometry leaves the historical polygon. The largest strongly connected component is used. Continuity-first routing (v2) subdivides long simplified edges into smaller real geometry segments, shares nodes for exact reversed copies, and never connects crossing roads without original topology. The router anchors successive segments, tries up to five nearby nodes, then widens the corridor within a cap or bridges up to three waypoint intervals along the target contour. If no path is possible, it reports a gap instead of fabricating a connection. The score is now a coverage-weighted F2 of coverage and precision, multiplied by continuity and detour penalties. Scores from v1 are not directly comparable. They do not establish legal walkability or exact artistic accuracy. The entire art frame is kept in the safe canvas; viewport padding is fixed. Backgrounds are reused in memory within a command, not yet persisted across runs. District subgraphs are not written separately yet. No existing map/image command or local graph is overwritten.
+
+Tests: `uv run python -m unittest discover -s tests -v`. See [integrated validation notes](docs/B11_B14_DISTRICT_INTEGRATION.md).
+
+## Structure
+
+- `configs/`: centralized map and routing presets.
+- `src/hanoi_route_art/`: config, map, contour, routing, renderer, CLI.
+- `tests/`: offline synthetic tests.
+- Root prototype scripts remain for regression testing; no-argument `main.py` keeps the original urban behavior.
+- `data/`, `cache/`, `output/`: ignored local data.
+
+Larger presets evaluate edge costs lazily during Dijkstra; nearest-node lookup uses a reusable KD-tree. Spatial-corridor routing, video batching and temporal consistency are future milestones.
+
+## Attribution
+
+Map data: [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. Source imagery/audio is not included; process and publish only material you have permission to use. No source-code license has been selected.
+
+## District V3 — adaptive camera preview
+
+The district commands now default to V3 (use `--engine v2` for the previous fixed-camera solver). Up to 20 candidate canvases per district are screened using contour proximity before detailed routing; camera sequence planning uses three sampled frames per block, whole-contour forward/reverse alternatives, guarded backtrack cleanup, and a temporal tie-break. Backgrounds are cached lazily. See [V3 integration and limitations](docs/DISTRICT_V3.md).
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v3
+```
+
+Output: `output/districts/bad_apple_25s_144f_24fps_cinematic_v3/`. V2 output paths remain unchanged. Higher search budgets (`--canvases 30 --shortlist 2`) may improve quality but take longer; actual Hanoi performance is unverified. No new dependencies. The preview is silent.
+
+## District V4 — experimental global contour routing
+
+Use `--engine v4` to enable bounded beam search, repair of missing intervals, rotated cameras and length-weighted missing-contour diagnostics. V3 remains the default and is unchanged when selected explicitly. No new dependencies.
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v4
+```
+
+See [V4 design, tests and limitations](docs/DISTRICT_V4.md). Results are experimental; V4 may be slower and is not yet validated on the full Hanoi graph.
