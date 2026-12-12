@@ -59,7 +59,8 @@ def compose(map_image,district,result,metrics,districts,*,time=0.,duration=None,
         text(224,f"Map rotation: {angle:+g}°",16)
 
     row(284,"Route length",f"{result.length/1000:.2f} km")
-    row(324,"Shape fit (experimental)",f"{metrics['score']:.1f}/100")
+    if getattr(district,"show_fit",True):
+        row(324,"Shape fit (experimental)",f"{metrics['score']:.1f}/100")
     draw.line((x,374,right,374),fill=RULE,width=1)
     text(400,"District locator",16)
     image.paste(locator if locator is not None else minimap(districts,district.key,history),(x,432))

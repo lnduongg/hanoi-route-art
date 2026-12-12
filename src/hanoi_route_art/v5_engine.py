@@ -13,7 +13,7 @@ from .camera import camera_quality
 from .global_routing import Step, State, beam_contour
 
 
-def search_links(router, target, origin, destinations, factor, old, workspace=None):
+def search_links(router, target, origin, destinations, factor, old, workspace=None, *, tight=False):
     """Stop after candidate destinations settle; retain only real directed edges."""
     if origin is None or not destinations or target.length <= 1e-8:
         return {}
@@ -61,7 +61,8 @@ def search_links(router, target, origin, destinations, factor, old, workspace=No
                         if meters is None:
                             meters = data['_v5_length'] = geom.length
                         distance = target.distance(midpoint)
-                        weight = meters * (1 + 3*(distance/radius)**2)
+                        denominator = min(radius, .85*router.spacing) if tight else radius
+                        weight = meters * (1 + 3*(distance/denominator)**2)
                         if old:
                             identity = data.get('_v5_key')
                             if identity is None:
@@ -189,6 +190,9 @@ def breaks(result, closed):
 def choose_v5(router, targets, bounds, previous=None, angle=0., fast=False,
               profile='quality', contour_cache=None):
     """Fast: one narrow beam. Balanced: selective wide retry. Quality: original V5."""
+    if profile == 'v52':
+        from .v52_engine import choose_v52
+        return choose_v52(router, targets, bounds, previous, angle, fast, contour_cache)
     if fast:
         profile = 'fast'
     if profile not in ('fast','balanced','quality'):

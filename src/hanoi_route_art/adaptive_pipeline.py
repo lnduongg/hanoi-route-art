@@ -15,6 +15,7 @@ def pools_for(project,args):
         for pool in pools.values():
             for view in pool:
                 view.engine = "v5"
+                view.show_fit = args.routing_profile!="v52" or project.debug
     print(f"[{args.engine.upper()}] {sum(map(len,pools.values()))} candidate cameras across {len(pools)} districts",flush=True)
     return pools
 
@@ -63,10 +64,15 @@ def plan_adaptive(project,blocks,read_contours,args,directory,duration):
             first_options = []
             candidates = candidates_for(pool,samples,args,retained.get(key))
             for d in candidates:
-                evaluations = [evaluate(d,c,planning=args.engine=="v5") for c in contours]
+                evaluations = [evaluate(d,c,planning=args.engine=="v5",
+                                        routing_profile=args.routing_profile) for c in contours]
                 metrics = [ev[2] for ev in evaluations]
                 active = [m["score"] for m in metrics if not m["blank"]]
                 value = .65*float(np.mean(active))+.35*min(active) if active else 100.
+                if args.engine=="v5" and args.routing_profile=="v52" and active:
+                    # Lower tail and real continuity matter more than isolated good samples.
+                    breaks = [m["route_breaks"] for m in metrics if not m["blank"]]
+                    value = max(0.,.5*float(np.mean(active))+.5*min(active)-min(8.,.5*float(np.mean(breaks))))
                 block_scores[d.canvas_id] = value
                 for index,m in zip(indexes,metrics):
                     sample_rows.append({"block":block,"timestamp":args.start+index/args.fps,
@@ -104,5 +110,5 @@ def plan_adaptive(project,blocks,read_contours,args,directory,duration):
             plan[-1]["camera_angle_deg"] = d.angle
         if args.engine=="v5":
             plan[-1]["source_change_at_boundary"] = changes[i]
-            plan[-1]["score_mode"] = "fast_v5"
+            plan[-1]["score_mode"] = "v52_continuity" if args.routing_profile=="v52" else "fast_v5"
     return plan,planned,sample_rows
