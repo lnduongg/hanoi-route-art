@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Project data
+data/
+cache/
+output/
+
+# IDE
+.vscode/

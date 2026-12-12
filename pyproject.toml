@@ -1,0 +1,17 @@
+[project]
+name = "hanoi-route-art"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "networkx>=3.7",
+    "numpy>=2.5.5",
+    "opencv-python>=5.1.0.95",
+    "osmnx>=2.2.0",
+    "pillow>=13.0.0",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "tqdm>=4.70.1",
+]
