@@ -138,3 +138,11 @@ uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 -
 ```
 
 See [V4 design, tests and limitations](docs/DISTRICT_V4.md). Results are experimental; V4 may be slower and is not yet validated on the full Hanoi graph.
+
+## Experimental district V5
+
+Continuous/adaptive routing, fast camera planning, temporal reuse, detailed diagnostics and optional source audio. V4 is unchanged. See [V5 notes](docs/DISTRICT_V5.md).
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 30 --fps 24 --engine v5
+```

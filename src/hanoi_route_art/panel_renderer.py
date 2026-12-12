@@ -12,23 +12,24 @@ def clock(value):
     return f"{sec//60:02d}:{sec%60:02d}"
 
 
-def minimap(districts,current):
+def minimap(districts,current,history=()):
     width,height = 424,260
     image = Image.new("RGB",(width,height),"#111922")
     draw = ImageDraw.Draw(image)
     bounds = fit_bounds(districts.total_bounds,aspect=width/height,padding=1.1)
     for row in districts.itertuples():
         active = row.district_id==current
+        visited = getattr(row,"name_vi",None) in history
         for p in polygon_parts(row.geometry):
             draw.polygon(points(p.exterior,bounds,width,height),
-                         fill="#385D82" if active else "#273540",
+                         fill="#385D82" if active else "#294B5B" if visited else "#273540",
                          outline="#60A5FA" if active else "#5A6C7A",width=2 if active else 1)
             for ring in p.interiors:
                 draw.polygon(points(ring,bounds,width,height),fill="#111922")
     return image
 
 
-def compose(map_image,district,result,metrics,districts,*,time=0.,duration=None,history=()):
+def compose(map_image,district,result,metrics,districts,*,time=0.,duration=None,history=(),locator=None):
     image = Image.new("RGB",(WIDTH,HEIGHT),"#101820")
     image.paste(map_image,(0,(HEIGHT-MAP_H)//2))
     draw = ImageDraw.Draw(image)
@@ -48,10 +49,15 @@ def compose(map_image,district,result,metrics,districts,*,time=0.,duration=None,
     text(302,"Tổng chiều dài các lượt qua cạnh",16)
     text(346,"Điểm bám hình (thử nghiệm)",17)
     text(371,f"{metrics['score']:.1f} / 100",28,"#E1EAF2",True)
-    image.paste(minimap(districts,district.key),(x,426))
+    image.paste(locator if locator is not None else minimap(districts,district.key),(x,426))
     draw = ImageDraw.Draw(image)
-    text(700,"KHU VỰC ĐÃ SỬ DỤNG",17)
-    recent = list(history)[-6:] or [district.name]
+    if getattr(district,"engine",None)=="v5":
+        unique = list(dict.fromkeys(reversed(history or [district.name])))
+        text(700,f"KHU VỰC ĐÃ SỬ DỤNG • {len(unique)}/{len(districts)}",17)
+        recent = list(reversed(unique[:6]))
+    else:
+        text(700,"KHU VỰC ĐÃ SỬ DỤNG",17)
+        recent = list(history)[-6:] or [district.name]
     for i,name in enumerate(recent):
         active = i==len(recent)-1
         text(733+i*33,("●  " if active else "○  ")+name,21,

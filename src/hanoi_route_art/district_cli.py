@@ -30,6 +30,7 @@ class Project:
     water: object = None
     cache_stamp: str | None = None
     backgrounds: object = field(default_factory=OrderedDict)
+    minimaps: object = field(default_factory=OrderedDict)
 
 
 def prepare(args):
@@ -65,7 +66,7 @@ def prepare(args):
         raise RuntimeError("No district has a usable connected graph and canvas")
     print(f"[DISTRICT] Ready: {len(contexts)}/{len(wanted)}; failed: {len(failures)}",flush=True)
     from .background_cache import fingerprint
-    stamp = fingerprint(args.water) if getattr(args,"engine","v2") in ("v3","v4") else None
+    stamp = fingerprint(args.water) if getattr(args,"engine","v2") in ("v3","v4","v5") else None
     return Project(districts,contexts,style,args.style=="debug",failures,edges,water,stamp)
 
 
@@ -83,16 +84,22 @@ def pixel_contours(frame,invert=False):
     return extract_visible_contours(mask,(x,y,nw,nh))[0]
 
 
-def evaluate(district,contours,previous=None):
+def evaluate(district,contours,previous=None,planning=False):
     targets = [(visible_path_to_world(p,closed,district.bounds,(MASK_HEIGHT,MASK_WIDTH)),closed)
                for p,closed in contours]
-    if getattr(district,"engine",None)=="v4":
+    if getattr(district,"engine",None) in ("v4","v5"):
         from .camera import rotate_points, camera_quality
         from .global_routing import choose_global, missing_length
         angle = district.angle
         targets = [(rotate_points(p,district.bounds,angle),closed) for p,closed in targets]
-        result = choose_global(district.router,targets,district.bounds,previous,angle)
+        diagnostics = {}
+        if district.engine=="v5":
+            from .v5_engine import choose_v5
+            result,diagnostics = choose_v5(district.router,targets,district.bounds,previous,angle,fast=planning)
+        else:
+            result = choose_global(district.router,targets,district.bounds,previous,angle)
         metrics = camera_quality(targets,result,district.bounds,angle)
+        metrics.update(diagnostics)
         total,missing = missing_length(targets,result,district.bounds)
         metrics.update(target_length_km=total/1000,missing_contour_km=missing/1000,
                        missing_contour_fraction=missing/total if total else 0.,
@@ -113,8 +120,18 @@ def render_frame(project,district,evaluation,time=0.,duration=None,history=()):
     draw_targets,draw_result = rotate_evaluation(targets,result,district.bounds,getattr(district,"angle",0))
     map_image = draw_route(get_background(project,district),draw_result,draw_targets,pad_bounds(district.bounds),
                            project.style,project.debug)
+    locator = None
+    if getattr(district,"engine",None)=="v5":
+        from .panel_renderer import minimap
+        key = (district.key,tuple(sorted(set(history))))
+        if key not in project.minimaps:
+            project.minimaps[key] = minimap(project.districts,district.key,history)
+        project.minimaps.move_to_end(key)
+        while len(project.minimaps)>24:
+            project.minimaps.popitem(last=False)
+        locator = project.minimaps[key]
     return compose(map_image,district,result,metrics,project.districts,
-                   time=time,duration=duration,history=history)
+                   time=time,duration=duration,history=history,locator=locator)
 
 
 def write_comparison(project, evaluations, directory, time=0.,duration=None):
@@ -164,7 +181,7 @@ def compare_command(args):
         raise ValueError("Cannot read input image")
     project = prepare(args)
     contours = pixel_contours(image,args.invert)
-    if args.engine in ("v3","v4"):
+    if args.engine in ("v3","v4","v5"):
         from .adaptive_pipeline import compare_adaptive
         project,evaluations = compare_adaptive(project,contours,args)
     else:
@@ -187,6 +204,12 @@ def run_command(args):
     start_time = perf_counter()
     if not args.video.is_file():
         raise FileNotFoundError(args.video)
+    if args.switch_penalty is None:
+        args.switch_penalty = 7. if args.engine=="v5" else 12.
+    if args.audio:
+        import shutil
+        if not shutil.which("ffmpeg"):
+            raise RuntimeError("--audio requires ffmpeg on PATH; omit --audio for silent preview")
     values = [args.start,args.duration,args.block_seconds,args.switch_penalty]
     if args.fps is not None:
         values.append(args.fps)
@@ -219,10 +242,13 @@ def run_command(args):
         directory.mkdir(parents=True,exist_ok=True)
         def source_index(output_index):
             return min(source_count-1,int((args.start+output_index/args.fps)*source_fps))
-        if args.engine in ("v3","v4"):
+        if args.engine in ("v3","v4","v5"):
             from .adaptive_pipeline import plan_adaptive
             def read_contours(index):
                 return pixel_contours(read_video_frame(cap,source_index(index)),args.invert)
+            if args.engine=="v5":
+                from functools import lru_cache
+                read_contours = lru_cache(maxsize=32)(read_contours)
             plan,planned_contexts,sample_rows = plan_adaptive(project,blocks,read_contours,args,directory,duration)
         else:
             sample_rows,scores = [],[]
@@ -262,12 +288,15 @@ def run_command(args):
         },ensure_ascii=False,indent=2),encoding="utf-8")
         print(f"[PLAN] Saved {directory/'plan.json'}",flush=True)
         planned_at = perf_counter()
+        profile = dict(decode_seconds=0.,routing_seconds=0.,draw_seconds=0.,
+                       encode_seconds=0.,audio_seconds=0.,reused_frames=0,scene_resets=0)
         def save_timing(render_seconds):
             (directory/"timing.json").write_text(json.dumps({
                 "engine":args.engine,"setup_seconds":prepared_at-start_time,
                 "planning_seconds":planned_at-prepared_at,"render_seconds":render_seconds,
                 "total_seconds":perf_counter()-start_time,"planned_frames":count,
-                "rendered_frames":count if render_seconds is not None else 0
+                "rendered_frames":count if render_seconds is not None else 0,
+                **(profile if args.engine=="v5" else {})
             },indent=2),encoding="utf-8")
         if args.plan_only:
             save_timing(None)
@@ -284,17 +313,21 @@ def run_command(args):
         decoded = None
         previous = None
         previous_camera = None
+        last_contours,last_signature,last_evaluation = None,None,None
         from .adaptive import edge_key, overlap
+        from .v5_engine import contour_change, contour_signature
         for block,((a,b),district) in enumerate(zip(blocks,planned_contexts)):
             camera = getattr(district,"canvas_id",district.key)
             if camera != previous_camera:
                 previous = None
+                last_signature,last_evaluation = None,None
             previous_camera = camera
             if not history or history[-1]!=district.name:
                 history.append(district.name)
             print(f"[VIDEO] Block {block+1}/{len(blocks)}: {district.name} ({camera})",flush=True)
             for index in range(a,b):
                 timestamp = args.start+index/args.fps
+                phase = perf_counter()
                 wanted = source_index(index)
                 if decoded_index < 0 or wanted < decoded_index or wanted-decoded_index>8:
                     decoded = read_video_frame(cap,wanted)
@@ -304,19 +337,46 @@ def run_command(args):
                     if not ok:
                         raise RuntimeError(f"Cannot decode video frame {decoded_index+1}")
                     decoded_index += 1
-                evaluation = evaluate(district,pixel_contours(decoded,args.invert),previous)
+                contours = pixel_contours(decoded,args.invert)
+                profile["decode_seconds"] += perf_counter()-phase
+                phase = perf_counter()
+                change,reused = None,False
+                if args.engine=="v5":
+                    if last_contours is not None:
+                        change = contour_change(last_contours,contours)
+                        if change>=.65:
+                            previous = None
+                            last_signature,last_evaluation = None,None
+                            profile["scene_resets"] += 1
+                    signature = contour_signature(contours)
+                    if last_evaluation is not None and signature==last_signature:
+                        evaluation = last_evaluation
+                        reused = True
+                        profile["reused_frames"] += 1
+                    else:
+                        evaluation = evaluate(district,contours,previous)
+                    last_contours,last_signature,last_evaluation = contours,signature,evaluation
+                else:
+                    evaluation = evaluate(district,contours,previous)
+                profile["routing_seconds"] += perf_counter()-phase
                 _,result,metrics = evaluation
                 row = {"frame":index,"timestamp":timestamp,"district_id":district.key,
                        **metrics,"length_km":result.length/1000,
                        "gaps":result.gaps,"segments":result.segments}
-                if args.engine in ("v3","v4"):
+                if args.engine in ("v3","v4","v5"):
                     row.update(canvas_id=camera,edge_retention=(
                         overlap(result,{edge_key(line) for line in previous.lines})
                         if previous is not None and result.lines and previous.lines else None))
                     previous = result
+                if args.engine=="v5":
+                    row.update(source_change=change,route_reused=reused)
                 frame_rows.append(row)
+                phase = perf_counter()
                 image = render_frame(project,district,evaluation,timestamp,duration,history)
+                profile["draw_seconds"] += perf_counter()-phase
+                phase = perf_counter()
                 writer.write(cv2.cvtColor(np.asarray(image),cv2.COLOR_RGB2BGR))
+                profile["encode_seconds"] += perf_counter()-phase
                 if index%max(1,int(args.fps))==0:
                     print(f"[VIDEO] {index+1}/{count}, score {evaluation[2]['score']:.1f}",flush=True)
         writer.release()
@@ -338,8 +398,16 @@ def run_command(args):
             frame_csv.writerows(frame_rows)
         temporary.replace(destination)
         temporary = None
-        save_timing(perf_counter()-planned_at)
+        render_seconds = perf_counter()-planned_at
+        save_timing(render_seconds)
         print(f"[DONE] Silent preview: {destination} ({perf_counter()-start_time:.1f}s)",flush=True)
+        if args.audio:
+            from .video_audio import mux_audio
+            phase = perf_counter()
+            audio_path = mux_audio(destination,args.video,args.start,count/args.fps)
+            profile["audio_seconds"] = perf_counter()-phase
+            save_timing(render_seconds)
+            print(f"[DONE] Audio preview: {audio_path}",flush=True)
     finally:
         cap.release()
         if writer is not None:
@@ -364,11 +432,11 @@ def add_district_commands(sub):
     common.add_argument("--no-road-labels",action="store_true")
     common.add_argument("--no-boundaries",action="store_true",help="hide main map boundaries, not panel locator")
     common.add_argument("--invert",action="store_true")
-    common.add_argument("--engine",choices=("v2","v3","v4"),default="v3")
+    common.add_argument("--engine",choices=("v2","v3","v4","v5"),default="v3")
     common.add_argument("--canvases",type=int,default=20,help="V3 candidate cameras per district (maximum)")
     common.add_argument("--shortlist",type=int,default=1,help="V3 extra candidates per district beyond the fixed camera")
     common.add_argument("--samples",type=int,default=3,help="V3/V4 sample frames per block")
-    common.add_argument("--no-rotation",action="store_true",help="V4: search north-up cameras only")
+    common.add_argument("--no-rotation",action="store_true",help="V4/V5: search north-up cameras only")
     compare = actions.add_parser("compare",parents=[common],help="render and rank one image in every district")
     compare.add_argument("--input",type=Path,required=True)
     compare.set_defaults(handler=compare_command)
@@ -378,6 +446,7 @@ def add_district_commands(sub):
     run.add_argument("--duration",type=float,default=12.,help="seconds; 0 means all remaining video")
     run.add_argument("--fps",type=float,default=None,help="output FPS; defaults to source FPS (max 60)")
     run.add_argument("--block-seconds",type=float,default=4.)
-    run.add_argument("--switch-penalty",type=float,default=12.)
+    run.add_argument("--switch-penalty",type=float,default=None,help="default: V5 7, earlier engines 12")
+    run.add_argument("--audio",action="store_true",help="mux source audio with ffmpeg; retain silent preview too")
     run.add_argument("--plan-only",action="store_true",help="score blocks and save plan without video")
     run.set_defaults(handler=run_command)
