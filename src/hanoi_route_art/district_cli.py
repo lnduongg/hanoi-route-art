@@ -1,7 +1,8 @@
 """Integrated district comparison, segment planning and preview video."""
 import argparse
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from collections import OrderedDict
 import json
 import math
 from pathlib import Path
@@ -25,6 +26,10 @@ class Project:
     style: dict
     debug: bool
     failures: dict
+    map_edges: object = None
+    water: object = None
+    cache_stamp: str | None = None
+    backgrounds: object = field(default_factory=OrderedDict)
 
 
 def prepare(args):
@@ -50,7 +55,8 @@ def prepare(args):
             continue
         try:
             district = build_district(row,graph,edges)
-            district.background = draw_background(edges,districts,pad_bounds(district.bounds),style,water)
+            if getattr(args,'engine','v2')=='v2':
+                district.background = draw_background(edges,districts,pad_bounds(district.bounds),style,water)
             contexts.append(district)
         except ValueError as exc:
             failures[row.district_id] = str(exc)
@@ -58,7 +64,9 @@ def prepare(args):
     if not contexts:
         raise RuntimeError("No district has a usable connected graph and canvas")
     print(f"[DISTRICT] Ready: {len(contexts)}/{len(wanted)}; failed: {len(failures)}",flush=True)
-    return Project(districts,contexts,style,args.style=="debug",failures)
+    from .background_cache import fingerprint
+    stamp = fingerprint(args.water) if getattr(args,"engine","v2")=="v3" else None
+    return Project(districts,contexts,style,args.style=="debug",failures,edges,water,stamp)
 
 
 def pixel_contours(frame,invert=False):
@@ -75,16 +83,21 @@ def pixel_contours(frame,invert=False):
     return extract_visible_contours(mask,(x,y,nw,nh))[0]
 
 
-def evaluate(district,contours):
+def evaluate(district,contours,previous=None):
     targets = [(visible_path_to_world(p,closed,district.bounds,(MASK_HEIGHT,MASK_WIDTH)),closed)
                for p,closed in contours]
-    result = district.router.route_paths(targets)
+    if hasattr(district,"canvas_id"):
+        from .adaptive import choose_route
+        result = choose_route(district.router,targets,district.bounds,previous)
+    else:
+        result = district.router.route_paths(targets)
     return targets,result,quality(targets,result,district.bounds)
 
 
 def render_frame(project,district,evaluation,time=0.,duration=None,history=()):
     targets,result,metrics = evaluation
-    map_image = draw_route(district.background,result,targets,pad_bounds(district.bounds),
+    from .background_cache import get_background
+    map_image = draw_route(get_background(project,district),result,targets,pad_bounds(district.bounds),
                            project.style,project.debug)
     return compose(map_image,district,result,metrics,project.districts,
                    time=time,duration=duration,history=history)
@@ -98,6 +111,8 @@ def write_comparison(project, evaluations, directory, time=0.,duration=None):
         row = {"district_id":district.key,"name":district.name,
                **metrics,"length_km":result.length/1000,"gaps":result.gaps,
                "segments":result.segments}
+        if hasattr(district,"canvas_id"):
+            row.update(canvas_id=district.canvas_id,canvas_width_km=(district.bounds[1]-district.bounds[0])/1000)
         rows.append(row)
         image = render_frame(project,district,evaluation,time,duration)
         image.save(directory/f"{district.key}.png")
@@ -126,6 +141,7 @@ def write_comparison(project, evaluations, directory, time=0.,duration=None):
 
 
 def compare_command(args):
+    validate_engine_options(args)
     start = perf_counter()
     if not args.input.is_file():
         raise FileNotFoundError(args.input)
@@ -134,8 +150,12 @@ def compare_command(args):
         raise ValueError("Cannot read input image")
     project = prepare(args)
     contours = pixel_contours(image,args.invert)
-    evaluations = [evaluate(d,contours) for d in project.contexts]
-    directory = OUTPUT_DIR/"districts"/f"{args.input.stem}_{args.style}_v2"
+    if args.engine=="v3":
+        from .adaptive_pipeline import compare_adaptive
+        project,evaluations = compare_adaptive(project,contours,args)
+    else:
+        evaluations = [evaluate(d,contours) for d in project.contexts]
+    directory = OUTPUT_DIR/"districts"/f"{args.input.stem}_{args.style}_{args.engine}"
     write_comparison(project,evaluations,directory)
     print(f"[DONE] Comparison in {perf_counter()-start:.1f}s",flush=True)
 
@@ -149,6 +169,7 @@ def read_video_frame(cap,index):
 
 
 def run_command(args):
+    validate_engine_options(args)
     start_time = perf_counter()
     if not args.video.is_file():
         raise FileNotFoundError(args.video)
@@ -179,43 +200,50 @@ def run_command(args):
         block_size = max(1,int(round(args.block_seconds*args.fps)))
         blocks = [(a,min(a+block_size,count)) for a in range(0,count,block_size)]
         project = prepare(args)
-        directory = OUTPUT_DIR/"districts"/f"{args.video.stem}_{args.start:g}s_{count}f_{args.fps:g}fps_{args.style}_v2"
+        directory = OUTPUT_DIR/"districts"/f"{args.video.stem}_{args.start:g}s_{count}f_{args.fps:g}fps_{args.style}_{args.engine}"
         directory.mkdir(parents=True,exist_ok=True)
-        sample_rows,scores = [],[]
         def source_index(output_index):
             return min(source_count-1,int((args.start+output_index/args.fps)*source_fps))
-        print(f"[PLAN] {len(blocks)} blocks, {len(project.contexts)} districts, {count} output frames",flush=True)
-        for block,(a,b) in enumerate(blocks):
-            sample_indices = sorted({a,b-1})
-            sample_scores = []
-            for sample_index in sample_indices:
-                timestamp = args.start+sample_index/args.fps
-                frame = read_video_frame(cap,source_index(sample_index))
-                contours = pixel_contours(frame,args.invert)
-                evaluations = [evaluate(d,contours) for d in project.contexts]
-                sample_scores.append([ev[2]["score"] for ev in evaluations])
-                for district,ev in zip(project.contexts,evaluations):
-                    sample_rows.append({"block":block,"timestamp":timestamp,"district_id":district.key,**ev[2]})
-                if block==0 and sample_index==sample_indices[0]:
-                    write_comparison(project,evaluations,directory/"first_frame",timestamp,duration)
-            arr = np.asarray(sample_scores)
-            scores.append((.65*arr.mean(axis=0)+.35*arr.min(axis=0)).tolist())
-            print(f"[PLAN] Block {block+1}/{len(blocks)} scored",flush=True)
-        chosen = select_sequence(scores,args.switch_penalty)
-        keys = [d.key for d in project.contexts]
-        plan = []
-        for i,((a,b),j) in enumerate(zip(blocks,chosen)):
-            plan.append({"start_frame":a,"end_frame_exclusive":b,
-                         "start_seconds":args.start+a/args.fps,"end_seconds":args.start+b/args.fps,
-                         "district_id":keys[j],"name":project.contexts[j].name,
-                         "score":scores[i][j],"candidate_scores":dict(zip(keys,scores[i]))})
+        if args.engine=="v3":
+            from .adaptive_pipeline import plan_adaptive
+            def read_contours(index):
+                return pixel_contours(read_video_frame(cap,source_index(index)),args.invert)
+            plan,planned_contexts,sample_rows = plan_adaptive(project,blocks,read_contours,args,directory,duration)
+        else:
+            sample_rows,scores = [],[]
+            print(f"[PLAN] {len(blocks)} blocks, {len(project.contexts)} districts, {count} output frames",flush=True)
+            for block,(a,b) in enumerate(blocks):
+                sample_indices = sorted({a,b-1})
+                sample_scores = []
+                for sample_index in sample_indices:
+                    timestamp = args.start+sample_index/args.fps
+                    frame = read_video_frame(cap,source_index(sample_index))
+                    contours = pixel_contours(frame,args.invert)
+                    evaluations = [evaluate(d,contours) for d in project.contexts]
+                    sample_scores.append([ev[2]["score"] for ev in evaluations])
+                    for district,ev in zip(project.contexts,evaluations):
+                        sample_rows.append({"block":block,"timestamp":timestamp,"district_id":district.key,**ev[2]})
+                    if block==0 and sample_index==sample_indices[0]:
+                        write_comparison(project,evaluations,directory/"first_frame",timestamp,duration)
+                arr = np.asarray(sample_scores)
+                scores.append((.65*arr.mean(axis=0)+.35*arr.min(axis=0)).tolist())
+                print(f"[PLAN] Block {block+1}/{len(blocks)} scored",flush=True)
+            chosen = select_sequence(scores,args.switch_penalty)
+            keys = [d.key for d in project.contexts]
+            plan = []
+            for i,((a,b),j) in enumerate(zip(blocks,chosen)):
+                plan.append({"start_frame":a,"end_frame_exclusive":b,
+                             "start_seconds":args.start+a/args.fps,"end_seconds":args.start+b/args.fps,
+                             "district_id":keys[j],"name":project.contexts[j].name,
+                             "score":scores[i][j],"candidate_scores":dict(zip(keys,scores[i]))})
+            planned_contexts = [project.contexts[j] for j in chosen]
         with (directory/"samples.csv").open("w",encoding="utf-8-sig",newline="") as f:
             writer_csv = csv.DictWriter(f,fieldnames=list(sample_rows[0]))
             writer_csv.writeheader()
             writer_csv.writerows(sample_rows)
         (directory/"plan.json").write_text(json.dumps({
             "boundary_source":SOURCE_ID,"source_fps":source_fps,"preview_fps":args.fps,
-            "switch_penalty":args.switch_penalty,"blocks":plan,"failed_districts":project.failures
+            "switch_penalty":args.switch_penalty,"engine":args.engine,"blocks":plan,"failed_districts":project.failures
         },ensure_ascii=False,indent=2),encoding="utf-8")
         print(f"[PLAN] Saved {directory/'plan.json'}",flush=True)
         if args.plan_only:
@@ -230,11 +258,17 @@ def run_command(args):
         frame_rows = []
         decoded_index = -1
         decoded = None
-        for block,((a,b),j) in enumerate(zip(blocks,chosen)):
-            district = project.contexts[j]
+        previous = None
+        previous_camera = None
+        from .adaptive import edge_key, overlap
+        for block,((a,b),district) in enumerate(zip(blocks,planned_contexts)):
+            camera = getattr(district,"canvas_id",district.key)
+            if camera != previous_camera:
+                previous = None
+            previous_camera = camera
             if not history or history[-1]!=district.name:
                 history.append(district.name)
-            print(f"[VIDEO] Block {block+1}/{len(blocks)}: {district.name}",flush=True)
+            print(f"[VIDEO] Block {block+1}/{len(blocks)}: {district.name} ({camera})",flush=True)
             for index in range(a,b):
                 timestamp = args.start+index/args.fps
                 wanted = source_index(index)
@@ -246,11 +280,17 @@ def run_command(args):
                     if not ok:
                         raise RuntimeError(f"Cannot decode video frame {decoded_index+1}")
                     decoded_index += 1
-                evaluation = evaluate(district,pixel_contours(decoded,args.invert))
+                evaluation = evaluate(district,pixel_contours(decoded,args.invert),previous)
                 _,result,metrics = evaluation
-                frame_rows.append({"frame":index,"timestamp":timestamp,"district_id":district.key,
-                                   **metrics,"length_km":result.length/1000,
-                                   "gaps":result.gaps,"segments":result.segments})
+                row = {"frame":index,"timestamp":timestamp,"district_id":district.key,
+                       **metrics,"length_km":result.length/1000,
+                       "gaps":result.gaps,"segments":result.segments}
+                if args.engine=="v3":
+                    row.update(canvas_id=camera,edge_retention=(
+                        overlap(result,{edge_key(line) for line in previous.lines})
+                        if previous is not None and result.lines and previous.lines else None))
+                    previous = result
+                frame_rows.append(row)
                 image = render_frame(project,district,evaluation,timestamp,duration,history)
                 writer.write(cv2.cvtColor(np.asarray(image),cv2.COLOR_RGB2BGR))
                 if index%max(1,int(args.fps))==0:
@@ -283,6 +323,11 @@ def run_command(args):
             temporary.unlink(missing_ok=True)
 
 
+def validate_engine_options(args):
+    if not 1<=args.canvases<=60 or not 0<=args.shortlist<=5 or not 1<=args.samples<=9:
+        raise ValueError("Canvas count must be 1-60, shortlist 0-5, samples 1-9")
+
+
 def add_district_commands(sub):
     root = sub.add_parser("district",help="historical district routing and previews")
     actions = root.add_subparsers(dest="district_action",required=True)
@@ -294,6 +339,10 @@ def add_district_commands(sub):
     common.add_argument("--no-road-labels",action="store_true")
     common.add_argument("--no-boundaries",action="store_true",help="hide main map boundaries, not panel locator")
     common.add_argument("--invert",action="store_true")
+    common.add_argument("--engine",choices=("v2","v3"),default="v3")
+    common.add_argument("--canvases",type=int,default=20,help="V3 candidate cameras per district (maximum)")
+    common.add_argument("--shortlist",type=int,default=1,help="V3 extra candidates per district beyond the fixed camera")
+    common.add_argument("--samples",type=int,default=3,help="V3 sample frames per block")
     compare = actions.add_parser("compare",parents=[common],help="render and rank one image in every district")
     compare.add_argument("--input",type=Path,required=True)
     compare.set_defaults(handler=compare_command)

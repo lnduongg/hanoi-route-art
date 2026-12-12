@@ -118,3 +118,13 @@ Larger presets evaluate edge costs lazily during Dijkstra; nearest-node lookup u
 ## Attribution
 
 Map data: [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. Source imagery/audio is not included; process and publish only material you have permission to use. No source-code license has been selected.
+
+## District V3 — adaptive camera preview
+
+The district commands now default to V3 (use `--engine v2` for the previous fixed-camera solver). Up to 20 candidate canvases per district are screened using contour proximity before detailed routing; camera sequence planning uses three sampled frames per block, whole-contour forward/reverse alternatives, guarded backtrack cleanup, and a temporal tie-break. Backgrounds are cached lazily. See [V3 integration and limitations](docs/DISTRICT_V3.md).
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v3
+```
+
+Output: `output/districts/bad_apple_25s_144f_24fps_cinematic_v3/`. V2 output paths remain unchanged. Higher search budgets (`--canvases 30 --shortlist 2`) may improve quality but take longer; actual Hanoi performance is unverified. No new dependencies. The preview is silent.
