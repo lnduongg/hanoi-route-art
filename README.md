@@ -17,7 +17,7 @@ uv run python -m unittest discover -s tests -v
 |---|---|---|
 | urban | 10 x 10 km around central Hanoi | 8 x 5.33 km |
 | extended | 20 x 20 km around central Hanoi | 16 x 10.67 km |
-| full_hanoi | Administrative OSM relation R1903516 | Full boundary, padded to 3:2 |
+| full_hanoi | Administrative OSM relation R1903516 | Fixed 3:2 interior art viewport, with full-city overview |
 
 The existing urban GraphML is reused. The map command downloads only if a matching GraphML does not exist. The image command requires a saved map.
 
@@ -57,7 +57,21 @@ Run the PBF fixture test with the optional dependency:
 uv run --with osmium==4.4.0 python -m unittest discover -s tests -v
 ```
 
-Use `--invert` to reverse the foreground, or omit `--input` for a generated star. Output: `output/<image_stem>_<preset>.png` and `output/<image_stem>_<preset>_debug.png`, at 1920 x 1280. Yellow lines appear only in debug images.
+Use `--invert` to reverse the foreground, or omit `--input` for a generated star. Urban and extended output: `output/<image_stem>_<preset>.png` and `output/<image_stem>_<preset>_debug.png`, at 1920 x 1280. Yellow lines appear only in debug images.
+
+### Full Hanoi composition
+
+The city boundary is irregular: mapping the entire video rectangle to its bounding box loses parts of the silhouette. The full_hanoi image command now finds a large, approximately maximal, fixed 3:2 art viewport completely inside the administrative polygon, with a 500 m margin and road-node occupancy used to break size ties. The viewport is independent of the image. Waypoint spacing and tolerance scale with the smaller canvas. The original graph, city overview and valid road routing are retained. The existing boundary GeoJSON is required.
+
+```powershell
+uv run python main.py image --preset full_hanoi --input data/input/bad_apple_frame.png
+```
+
+By default, the same computed routes are rendered twice:
+- `output/bad_apple_frame_full_hanoi_fit.png` and `_fit_debug.png`: entire city.
+- `output/bad_apple_frame_full_hanoi_fit_zoom.png` and `_fit_zoom_debug.png`: fixed zoom of the art viewport plus 12% padding.
+
+The old outputs are preserved. Use `--view city` or `--view art` to save only the desired pair. The overview uses thinner, dimmer background roads. The inset rectangle is not drawn in any image. The art may occupy only part of the city overview; this is the unavoidable trade-off of fitting a rectangular canvas inside an irregular boundary without using neighboring provinces or distorting the image. Sparse roads and long detours can still affect accuracy, and extreme detours can extend outside the zoom. No new map download is required for an existing GraphML and boundary.
 
 ## Structure
 

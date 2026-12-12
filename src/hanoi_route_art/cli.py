@@ -19,6 +19,8 @@ def map_command(args):
 
 def image_command(args):
     import networkx as nx
+    from dataclasses import replace
+    from .viewport import fit_art_bounds, pad_bounds
     from .contour_engine import DEFAULT_IMAGE, create_demo_image, read_paths, resample_contour
     from .map_engine import load_map, road_edges
     from .routing_engine import FastContourRouter
@@ -32,7 +34,28 @@ def image_command(args):
         raise FileNotFoundError(image)
     graph,boundary,bounds = load_map(preset)
     edges = road_edges(graph)
-    targets,original,removed = read_paths(image,bounds,boundary,args.invert)
+    art_bounds = bounds
+    full_city = preset.key == "full_hanoi"
+    if full_city:
+        if boundary is None:
+            raise ValueError(
+                f"Full Hanoi art fitting needs {preset.boundary_path}; restore the saved boundary"
+            )
+        print("[LAYOUT] Searching for a fixed interior art viewport...", flush=True)
+        art_bounds = fit_art_bounds(
+            boundary, [(data["x"],data["y"]) for _,data in graph.nodes(data=True)]
+        )
+        scale = (art_bounds[1]-art_bounds[0])/(bounds[1]-bounds[0])
+        # Keep approximately the same image-space routing resolution.
+        preset = replace(preset, spacing_m=max(180.,preset.spacing_m*scale),
+                         tolerance_m=max(50.,preset.tolerance_m*scale))
+        print(f"[LAYOUT] Art viewport: {(art_bounds[1]-art_bounds[0])/1000:.2f} x "
+              f"{(art_bounds[3]-art_bounds[2])/1000:.2f} km")
+        print(f"[LAYOUT] Spacing: {preset.spacing_m:.1f} m | "
+              f"Tolerance: {preset.tolerance_m:.1f} m")
+    elif args.view not in (None, "city"):
+        raise ValueError("--view art/both is only available with full_hanoi")
+    targets,original,removed = read_paths(image,art_bounds,boundary,args.invert)
     router = FastContourRouter(graph,edges,preset) if targets else None
     setup = perf_counter()
     geometries,debug_targets = [],[]
@@ -64,7 +87,19 @@ def image_command(args):
         print(f"[ROUTE] Contour {i}/{len(targets)}")
     routing = perf_counter()
     stem = f"{image.stem}_{preset.key}"
-    render(edges,geometries,debug_targets,bounds,OUTPUT_DIR/f"{stem}.png",OUTPUT_DIR/f"{stem}_debug.png")
+    if full_city:
+        view = args.view or "both"
+        if view in ("both","city"):
+            render(edges,geometries,debug_targets,bounds,
+                   OUTPUT_DIR/f"{stem}_fit.png",OUTPUT_DIR/f"{stem}_fit_debug.png",
+                   road_width=0.18,road_alpha=0.35,route_color="#60a5fa",route_width=2.6)
+        if view in ("both","art"):
+            render(edges,geometries,debug_targets,pad_bounds(art_bounds),
+                   OUTPUT_DIR/f"{stem}_fit_zoom.png",OUTPUT_DIR/f"{stem}_fit_zoom_debug.png",
+                   road_width=0.30,road_alpha=0.55,route_color="#60a5fa",route_width=2.6)
+    else:
+        render(edges,geometries,debug_targets,bounds,
+               OUTPUT_DIR/f"{stem}.png",OUTPUT_DIR/f"{stem}_debug.png")
     end = perf_counter()
     print(f"[CONTOUR] Removed frame-border segments: {removed}")
     print(f"[CONTOUR] Image contours: {original}; target paths after clipping: {len(targets)}")
@@ -91,6 +126,8 @@ def main(argv=None):
     pimage.add_argument("--preset",choices=PRESETS,default="urban")
     pimage.add_argument("--input",type=Path,help="image path; defaults to generated star")
     pimage.add_argument("--invert",action="store_true")
+    pimage.add_argument("--view",choices=("both","city","art"),
+                        help="full_hanoi output: both (default), city overview, or art zoom")
     pimage.set_defaults(handler=image_command)
     args = parser.parse_args(argv)
     try:
