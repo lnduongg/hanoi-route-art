@@ -19,10 +19,10 @@ MAP_DIR = PROJECT_ROOT / "data" / "maps"
 CACHE_DIR = PROJECT_ROOT / "cache"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 
-MAP_NAME = "hanoi_hoan_kiem_walk_1500"
+MAP_NAME = "hanoi_urban_walk_5000"
 
-CENTER_POINT = (21.0287, 105.8523)
-MAP_DISTANCE = 1500
+CENTER_POINT = (21.0200, 105.8300)
+MAP_DISTANCE = 5000
 NETWORK_TYPE = "walk"
 
 GRAPH_PATH = MAP_DIR / f"{MAP_NAME}.graphml"

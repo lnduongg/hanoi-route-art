@@ -221,7 +221,7 @@ def generate_shape_route(graph, points, sequence):
 # RENDERING
 # ==========================================
 
-def render_shape(graph, route, geometries, points, sequence):
+def render_shape(graph, route, geometries, points, sequence, image_path=SHAPE_IMAGE_PATH, debug_path=DEBUG_IMAGE_PATH):
 
     fig, ax = ox.plot.plot_graph(
         graph,
@@ -283,7 +283,7 @@ def render_shape(graph, route, geometries, points, sequence):
 
     # Save clean result.
     fig.savefig(
-        SHAPE_IMAGE_PATH,
+        image_path,
         dpi=200,
         facecolor=fig.get_facecolor()
     )
@@ -321,15 +321,15 @@ def render_shape(graph, route, geometries, points, sequence):
 
     # Save diagnostic version.
     fig.savefig(
-        DEBUG_IMAGE_PATH,
+        debug_path,
         dpi=200,
         facecolor=fig.get_facecolor()
     )
 
     plt.close(fig)
 
-    print(f"[RENDER] Saved: {SHAPE_IMAGE_PATH}")
-    print(f"[RENDER] Saved: {DEBUG_IMAGE_PATH}")
+    print(f"[RENDER] Saved: {image_path}")
+    print(f"[RENDER] Saved: {debug_path}")
 
 
 # ==========================================
