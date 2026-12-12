@@ -129,6 +129,8 @@ def main(argv=None):
     pimage.add_argument("--view",choices=("both","city","art"),
                         help="full_hanoi output: both (default), city overview, or art zoom")
     pimage.set_defaults(handler=image_command)
+    from .district_cli import add_district_commands
+    add_district_commands(sub)
     args = parser.parse_args(argv)
     try:
         args.handler(args)

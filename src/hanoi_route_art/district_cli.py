@@ -1,0 +1,285 @@
+"""Integrated district comparison, segment planning and preview video."""
+import argparse
+import csv
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+from time import perf_counter
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw
+from .config import OUTPUT_DIR, MASK_WIDTH, MASK_HEIGHT, CRS, load_preset
+from .contour_engine import extract_visible_contours, visible_path_to_world
+from .district_engine import DISTRICTS, load_districts, build_district, SOURCE_ID
+from .map_layers import style_for, draw_background, draw_route, font
+from .panel_renderer import compose
+from .quality import quality, select_sequence
+from .viewport import pad_bounds
+
+
+@dataclass
+class Project:
+    districts: object
+    contexts: list
+    style: dict
+    debug: bool
+    failures: dict
+
+
+def prepare(args):
+    import geopandas as gpd
+    from .map_engine import load_map, road_edges
+    graph,city,_ = load_map(load_preset("full_hanoi"))
+    if city is None:
+        raise ValueError("Full Hanoi boundary cache is required; restore hanoi_full_walk_boundary.geojson")
+    districts = load_districts(city,args.boundary_source)
+    edges = road_edges(graph)
+    style = style_for(args.style,no_road_labels=args.no_road_labels,no_boundaries=args.no_boundaries)
+    water = None
+    if args.water is not None:
+        water = gpd.read_file(args.water).to_crs(CRS)
+        if not water.geometry.is_valid.all():
+            raise ValueError("Invalid water geometry")
+    else:
+        print("[MAP] No water polygon file supplied; water layer disabled",flush=True)
+    contexts,failures = [],{}
+    wanted = set(args.districts or DISTRICTS)
+    for row in districts.itertuples():
+        if row.district_id not in wanted:
+            continue
+        try:
+            district = build_district(row,graph,edges)
+            district.background = draw_background(edges,districts,pad_bounds(district.bounds),style,water)
+            contexts.append(district)
+        except ValueError as exc:
+            failures[row.district_id] = str(exc)
+            print(f"[WARNING] {row.district_id}: {exc}",flush=True)
+    if not contexts:
+        raise RuntimeError("No district has a usable connected graph and canvas")
+    print(f"[DISTRICT] Ready: {len(contexts)}/{len(wanted)}; failed: {len(failures)}",flush=True)
+    return Project(districts,contexts,style,args.style=="debug",failures)
+
+
+def pixel_contours(frame,invert=False):
+    gray = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY) if frame.ndim==3 else frame
+    h,w = gray.shape
+    if invert:
+        gray = 255-gray
+    scale = min(MASK_WIDTH/w,MASK_HEIGHT/h)
+    nw,nh = max(1,int(w*scale)),max(1,int(h*scale))
+    x,y = (MASK_WIDTH-nw)//2,(MASK_HEIGHT-nh)//2
+    resized = cv2.resize(gray,(nw,nh),interpolation=cv2.INTER_NEAREST)
+    mask = np.zeros((MASK_HEIGHT,MASK_WIDTH),dtype=bool)
+    mask[y:y+nh,x:x+nw] = resized>=128
+    return extract_visible_contours(mask,(x,y,nw,nh))[0]
+
+
+def evaluate(district,contours):
+    targets = [(visible_path_to_world(p,closed,district.bounds,(MASK_HEIGHT,MASK_WIDTH)),closed)
+               for p,closed in contours]
+    result = district.router.route_paths(targets)
+    return targets,result,quality(targets,result,district.bounds)
+
+
+def render_frame(project,district,evaluation,time=0.,duration=None,history=()):
+    targets,result,metrics = evaluation
+    map_image = draw_route(district.background,result,targets,pad_bounds(district.bounds),
+                           project.style,project.debug)
+    return compose(map_image,district,result,metrics,project.districts,
+                   time=time,duration=duration,history=history)
+
+
+def write_comparison(project, evaluations, directory, time=0.,duration=None):
+    directory.mkdir(parents=True,exist_ok=True)
+    rows,thumbs = [],[]
+    for district, evaluation in zip(project.contexts,evaluations):
+        _,result,metrics = evaluation
+        row = {"district_id":district.key,"name":district.name,
+               **metrics,"length_km":result.length/1000,"gaps":result.gaps,
+               "segments":result.segments}
+        rows.append(row)
+        image = render_frame(project,district,evaluation,time,duration)
+        image.save(directory/f"{district.key}.png")
+        thumb = image.resize((480,270),Image.Resampling.LANCZOS)
+        thumbs.append((row,thumb))
+    ranked = sorted(rows,key=lambda row:-row["score"])
+    with (directory/"scores.csv").open("w",encoding="utf-8-sig",newline="") as f:
+        writer = csv.DictWriter(f,fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(ranked)
+    thumbs.sort(key=lambda item:-item[0]["score"])
+    cols = min(3,len(thumbs))
+    sheet = Image.new("RGB",(cols*480,math.ceil(len(thumbs)/cols)*300),"#101820")
+    draw = ImageDraw.Draw(sheet)
+    for i,(row,thumb) in enumerate(thumbs):
+        x,y = i%cols*480,i//cols*300
+        draw.text((x+8,y+4),f"{row['name']}  |  {row['score']:.1f}/100",
+                  font=font(17,True),fill="#DCE6EE")
+        sheet.paste(thumb,(x,y+30))
+    sheet.save(directory/"comparison.png")
+    (directory/"failures.json").write_text(json.dumps(project.failures,ensure_ascii=False,indent=2),
+                                            encoding="utf-8")
+    print(f"[COMPARE] Saved {directory/'comparison.png'} and scores.csv",flush=True)
+    for row in ranked:
+        print(f"[SCORE] {row['name']}: {row['score']:.1f} / 100",flush=True)
+
+
+def compare_command(args):
+    start = perf_counter()
+    if not args.input.is_file():
+        raise FileNotFoundError(args.input)
+    image = cv2.imdecode(np.fromfile(args.input,dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise ValueError("Cannot read input image")
+    project = prepare(args)
+    contours = pixel_contours(image,args.invert)
+    evaluations = [evaluate(d,contours) for d in project.contexts]
+    directory = OUTPUT_DIR/"districts"/f"{args.input.stem}_{args.style}"
+    write_comparison(project,evaluations,directory)
+    print(f"[DONE] Comparison in {perf_counter()-start:.1f}s",flush=True)
+
+
+def read_video_frame(cap,index):
+    cap.set(cv2.CAP_PROP_POS_FRAMES,int(index))
+    ok,frame = cap.read()
+    if not ok:
+        raise RuntimeError(f"Cannot decode video frame {index}")
+    return frame
+
+
+def run_command(args):
+    start_time = perf_counter()
+    if not args.video.is_file():
+        raise FileNotFoundError(args.video)
+    values = [args.start,args.duration,args.fps,args.block_seconds,args.switch_penalty]
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("Preview options must be finite")
+    if args.start<0 or args.duration<0 or not 0<args.fps<=60 or args.block_seconds<=0 or args.switch_penalty<0:
+        raise ValueError("Invalid preview interval, FPS, block or switching penalty")
+    cap = cv2.VideoCapture(str(args.video))
+    writer = None
+    temporary = None
+    try:
+        if not cap.isOpened():
+            raise RuntimeError("Cannot open video")
+        source_fps = cap.get(cv2.CAP_PROP_FPS)
+        source_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        if not math.isfinite(source_fps) or source_fps<=0 or source_count<=0:
+            raise ValueError("Video FPS/frame count unavailable")
+        duration = source_count/source_fps
+        seconds = duration-args.start if args.duration==0 else min(args.duration,duration-args.start)
+        count = int(math.floor(seconds*args.fps+1e-9))
+        if count<1:
+            raise ValueError("Preview range has no output frames")
+        block_size = max(1,int(round(args.block_seconds*args.fps)))
+        blocks = [(a,min(a+block_size,count)) for a in range(0,count,block_size)]
+        project = prepare(args)
+        directory = OUTPUT_DIR/"districts"/f"{args.video.stem}_{args.start:g}s_{count}f_{args.fps:g}fps_{args.style}"
+        directory.mkdir(parents=True,exist_ok=True)
+        sample_rows,scores = [],[]
+        def source_index(output_index):
+            return min(source_count-1,int((args.start+output_index/args.fps)*source_fps))
+        print(f"[PLAN] {len(blocks)} blocks, {len(project.contexts)} districts, {count} output frames",flush=True)
+        for block,(a,b) in enumerate(blocks):
+            sample_indices = sorted({a,b-1})
+            sample_scores = []
+            for sample_index in sample_indices:
+                timestamp = args.start+sample_index/args.fps
+                frame = read_video_frame(cap,source_index(sample_index))
+                contours = pixel_contours(frame,args.invert)
+                evaluations = [evaluate(d,contours) for d in project.contexts]
+                sample_scores.append([ev[2]["score"] for ev in evaluations])
+                for district,ev in zip(project.contexts,evaluations):
+                    sample_rows.append({"block":block,"timestamp":timestamp,"district_id":district.key,**ev[2]})
+                if block==0 and sample_index==sample_indices[0]:
+                    write_comparison(project,evaluations,directory/"first_frame",timestamp,duration)
+            arr = np.asarray(sample_scores)
+            scores.append((.65*arr.mean(axis=0)+.35*arr.min(axis=0)).tolist())
+            print(f"[PLAN] Block {block+1}/{len(blocks)} scored",flush=True)
+        chosen = select_sequence(scores,args.switch_penalty)
+        keys = [d.key for d in project.contexts]
+        plan = []
+        for i,((a,b),j) in enumerate(zip(blocks,chosen)):
+            plan.append({"start_frame":a,"end_frame_exclusive":b,
+                         "start_seconds":args.start+a/args.fps,"end_seconds":args.start+b/args.fps,
+                         "district_id":keys[j],"name":project.contexts[j].name,
+                         "score":scores[i][j],"candidate_scores":dict(zip(keys,scores[i]))})
+        with (directory/"samples.csv").open("w",encoding="utf-8-sig",newline="") as f:
+            writer_csv = csv.DictWriter(f,fieldnames=list(sample_rows[0]))
+            writer_csv.writeheader()
+            writer_csv.writerows(sample_rows)
+        (directory/"plan.json").write_text(json.dumps({
+            "boundary_source":SOURCE_ID,"source_fps":source_fps,"preview_fps":args.fps,
+            "switch_penalty":args.switch_penalty,"blocks":plan,"failed_districts":project.failures
+        },ensure_ascii=False,indent=2),encoding="utf-8")
+        print(f"[PLAN] Saved {directory/'plan.json'}",flush=True)
+        if args.plan_only:
+            return
+        temporary = directory/"preview.tmp.mp4"
+        destination = directory/"preview.mp4"
+        temporary.unlink(missing_ok=True)
+        writer = cv2.VideoWriter(str(temporary),cv2.VideoWriter_fourcc(*"mp4v"),args.fps,(1920,1080))
+        if not writer.isOpened():
+            raise RuntimeError("MP4 video writer unavailable; comparison and plan were saved")
+        history = []
+        for block,((a,b),j) in enumerate(zip(blocks,chosen)):
+            district = project.contexts[j]
+            if not history or history[-1]!=district.name:
+                history.append(district.name)
+            print(f"[VIDEO] Block {block+1}/{len(blocks)}: {district.name}",flush=True)
+            for index in range(a,b):
+                timestamp = args.start+index/args.fps
+                frame = read_video_frame(cap,source_index(index))
+                evaluation = evaluate(district,pixel_contours(frame,args.invert))
+                image = render_frame(project,district,evaluation,timestamp,duration,history)
+                writer.write(cv2.cvtColor(np.asarray(image),cv2.COLOR_RGB2BGR))
+                if index%max(1,int(args.fps))==0:
+                    print(f"[VIDEO] {index+1}/{count}, score {evaluation[2]['score']:.1f}",flush=True)
+        writer.release()
+        writer = None
+        if not temporary.is_file() or temporary.stat().st_size==0:
+            raise RuntimeError("Preview output missing")
+        # Check that the completed container is decodable before publication.
+        check = cv2.VideoCapture(str(temporary))
+        try:
+            ok,_ = check.read()
+            actual = int(check.get(cv2.CAP_PROP_FRAME_COUNT))
+            if not ok or actual!=count:
+                raise RuntimeError(f"Incomplete preview: {actual}/{count} frames")
+        finally:
+            check.release()
+        temporary.replace(destination)
+        temporary = None
+        print(f"[DONE] Silent preview: {destination} ({perf_counter()-start_time:.1f}s)",flush=True)
+    finally:
+        cap.release()
+        if writer is not None:
+            writer.release()
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def add_district_commands(sub):
+    root = sub.add_parser("district",help="historical district routing and previews")
+    actions = root.add_subparsers(dest="district_action",required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--style",choices=("cinematic","debug"),default="cinematic")
+    common.add_argument("--districts",nargs="+",choices=tuple(DISTRICTS),help="optional subset for testing")
+    common.add_argument("--boundary-source",type=Path,help="local full-resolution geoBoundaries VNM ADM2 2020 GeoJSON")
+    common.add_argument("--water",type=Path,help="optional real water polygon GeoJSON with CRS")
+    common.add_argument("--no-road-labels",action="store_true")
+    common.add_argument("--no-boundaries",action="store_true",help="hide main map boundaries, not panel locator")
+    common.add_argument("--invert",action="store_true")
+    compare = actions.add_parser("compare",parents=[common],help="render and rank one image in every district")
+    compare.add_argument("--input",type=Path,required=True)
+    compare.set_defaults(handler=compare_command)
+    run = actions.add_parser("run",parents=[common],help="compare, plan and render a silent video preview")
+    run.add_argument("--video",type=Path,required=True)
+    run.add_argument("--start",type=float,default=0.)
+    run.add_argument("--duration",type=float,default=12.,help="seconds; 0 means all remaining video")
+    run.add_argument("--fps",type=float,default=5.)
+    run.add_argument("--block-seconds",type=float,default=4.)
+    run.add_argument("--switch-penalty",type=float,default=12.)
+    run.add_argument("--plan-only",action="store_true",help="score blocks and save plan without video")
+    run.set_defaults(handler=run_command)

@@ -73,6 +73,38 @@ By default, the same computed routes are rendered twice:
 
 The old outputs are preserved. Use `--view city` or `--view art` to save only the desired pair. The overview uses thinner, dimmer background roads. The inset rectangle is not drawn in any image. The art may occupy only part of the city overview; this is the unavoidable trade-off of fitting a rectangular canvas inside an irregular boundary without using neighboring provinces or distorting the image. Sparse roads and long detours can still affect accuracy, and extreme detours can extend outside the zoom. No new map download is required for an existing GraphML and boundary.
 
+## District edition — integrated B.11–B.14 / early video preview
+
+The new district commands reuse the saved full-Hanoi GraphML and city boundary. They use the 12 historical urban district regions as represented in the **2020** geoBoundaries VNM ADM2 dataset (boundary ID VNM-ADM2-81297802; source OCHA ROAP, Government of Viet Nam; CC BY 3.0 IGO). This is a historical artistic layout, not current administrative geography or a verified June 2025 snapshot. The pinned full-resolution GeoJSON is downloaded once (not Overpass), cached locally, and checked for exactly 12 valid, named, geographically consistent polygons. The actual download and district matching still require real-data acceptance. If download fails, download the pinned [GeoJSON](https://github.com/wmgeolab/geoBoundaries/raw/9469f09/releaseData/gbOpen/VNM/ADM2/geoBoundaries-VNM-ADM2.geojson) and pass its local path with `--boundary-source`. Do not substitute a different dataset under the same attribution.
+
+### One command: compare, plan and render
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 16 --fps 5
+```
+
+The engine extracts strict district subgraphs from the existing full-Hanoi graph in memory, chooses a fixed interior canvas with road-density scoring for each district, renders stable background maps with road names and district boundaries, scores two sampled frames per 4-second block in all usable districts, selects a sequence by dynamic programming (12-point switch penalty), and renders the chosen districts at the requested FPS. It outputs a silent 1920x1080 MP4 with a Vietnamese district panel, actual score and length, history and a district locator. This is a preview, not yet production audio/video export. The 4-second blocks are not detected scene cuts. A district may still score poorly on intermediate frames; selection is based on the two samples rather than every frame. Low scores remain visible.
+
+Output: `output/districts/bad_apple_25s_80f_5fps_cinematic/`:
+- `first_frame/comparison.png`, individual district PNGs, `scores.csv`, `failures.json`;
+- `samples.csv` and `plan.json` with actual candidate scores, selected blocks and failed districts;
+- `preview.mp4` (silent, hard cuts at block transitions).
+
+Use `--duration 0` for the entire remaining source, but start with a short preview: setup and routing across 12 districts are not benchmarked and full video processing can take substantial time. `--plan-only` skips video rendering. `--fps 10` changes sample output rate; `--block-seconds 4` and `--switch-penalty 12` are experimental defaults. Assumes constant source FPS and a decodable MP4. The original source video/audio is not included or modified.
+
+### Optional comparison only
+
+```powershell
+uv run python main.py district compare --input data/input/bad_apple_frame.png
+uv run python main.py district compare --input data/input/bad_apple_frame.png --style debug
+```
+
+Both commands support `--districts dong_da cau_giay hoan_kiem` for a subset, `--no-road-labels`, `--no-boundaries` (main map only), `--invert`, and `--water <local-polygon.geojson>`. Without the optional water file, water is not drawn or invented. The map uses actual walking-graph roads, not Google tiles or a complete car-road layer. Labels are chosen once per district camera, major/local roads are distinguished, shared boundaries are unioned, and the route is drawn above labels. The panel always attributes historical boundaries. Check Vietnamese glyphs on the actual system. Style TOML files can be edited without changing routing.
+
+Strict routing excludes edges whose full geometry leaves the historical polygon. The largest strongly connected component is used. Candidate snapping considers up to three nearby nodes; each segment is limited to a real-edge corridor and length budget. If a segment is impossible, it is omitted and reported as a gap, not joined with fabricated straight lines. Scores are heuristic: pixel coverage 45%, precision 35%, detour ratio 10%, continuity 10%. They do not establish legal walkability or exact artistic accuracy. The entire art frame is kept in the safe canvas; viewport padding is fixed. Backgrounds are reused in memory within a command, not yet persisted across runs. District subgraphs are not written separately yet. No existing map/image command or local graph is overwritten.
+
+Tests: `uv run python -m unittest discover -s tests -v`. See [integrated validation notes](docs/B11_B14_DISTRICT_INTEGRATION.md).
+
 ## Structure
 
 - `configs/`: centralized map and routing presets.
