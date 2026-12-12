@@ -35,7 +35,7 @@ def compare_adaptive(project,contours,args):
     samples = [sample_pixels(contours)]
     contexts,evaluations = [],[]
     for key,pool in pools_for(project,args).items():
-        options = [(d,evaluate(d,contours)) for d in candidates_for(pool,samples,args)]
+        options = [(d,evaluate(d,contours,routing_profile=args.routing_profile)) for d in candidates_for(pool,samples,args)]
         d,ev = max(options,key=lambda pair:pair[1][2]["score"])
         contexts.append(d)
         evaluations.append(ev)
@@ -79,10 +79,10 @@ def plan_adaptive(project,blocks,read_contours,args,directory,duration):
                 first_contexts.append(d)
                 first_evs.append(ev)
             print(f"[{args.engine.upper()}] block {block+1}/{len(blocks)} {key}: {len(candidates)} cameras",flush=True)
-        if block==0:
-            if args.engine=="v5":
-                # Comparison images use full routing; samples remain quick estimates.
-                first_evs = [evaluate(d,contours[0]) for d in first_contexts]
+        if block==0 and not getattr(args,"skip_comparison",False):
+            if args.engine=="v5" and args.routing_profile!="fast":
+                # Render using the requested profile; fast can reuse planning results.
+                first_evs = [evaluate(d,contours[0],routing_profile=args.routing_profile) for d in first_contexts]
             write_comparison(replace(project,contexts=first_contexts),first_evs,
                              directory/"first_frame",args.start,duration)
         scores.append(block_scores)

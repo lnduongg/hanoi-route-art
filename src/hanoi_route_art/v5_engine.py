@@ -13,18 +13,24 @@ from .camera import camera_quality
 from .global_routing import Step, State, beam_contour
 
 
-def search_links(router, target, origin, destinations, factor, old):
+def search_links(router, target, origin, destinations, factor, old, workspace=None):
     """Stop after candidate destinations settle; retain only real directed edges."""
     if origin is None or not destinations or target.length <= 1e-8:
         return {}
     radius = router.spacing * factor
-    corridor = prep(target.buffer(radius))
+    # All beam origins for the same interval share corridor and edge costs.
+    if workspace is None:
+        workspace = {}
+    if 'corridor' not in workspace:
+        workspace['corridor'] = prep(target.buffer(radius))
+        workspace['edges'] = {}
+    corridor = workspace['corridor']
     budget = max(target.length * 2.7, target.length + 1.5 * radius)
     wanted = dict(destinations)
     wanted.pop(origin, None)
     if not wanted:
         return {}
-    edge_cache, best, found = {}, {origin: (0., 0.)}, {}
+    edge_cache, best, found = workspace['edges'], {origin: (0., 0.)}, {}
     parents = {}
     serial = count()
     queue = [(0., next(serial), origin, 0.)]
@@ -48,11 +54,21 @@ def search_links(router, target, origin, destinations, factor, old):
                 for data in parallel.values():
                     geom = data['geometry']
                     if corridor.covers(geom):
-                        distance = target.distance(geom.interpolate(.5, normalized=True))
-                        weight = geom.length * (1 + 3*(distance/radius)**2)
-                        if old and edge_key(geom) in old:
-                            weight *= .82
-                        options.append((weight, geom.length, geom))
+                        midpoint = data.get('_v5_midpoint')
+                        if midpoint is None:
+                            midpoint = data['_v5_midpoint'] = geom.interpolate(.5, normalized=True)
+                        meters = data.get('_v5_length')
+                        if meters is None:
+                            meters = data['_v5_length'] = geom.length
+                        distance = target.distance(midpoint)
+                        weight = meters * (1 + 3*(distance/radius)**2)
+                        if old:
+                            identity = data.get('_v5_key')
+                            if identity is None:
+                                identity = data['_v5_key'] = edge_key(geom)
+                            if identity in old:
+                                weight *= .82
+                        options.append((weight, meters, geom))
                 edge_cache[key] = min(options, key=lambda item:item[:2]) if options else None
             edge = edge_cache[key]
             if edge is None:
@@ -121,7 +137,7 @@ def route_contour(router, coords, closed, old=frozenset(), fast=False):
         unique = {}
         for s in sorted(layers[i],key=lambda s:s.cost):
             unique.setdefault((s.node,s.first if closed else None),s)
-        memo = {}
+        memo, workspaces = {}, {}
         for s in list(unique.values())[:width]:
             def destinations(j):
                 if closed and j==n and s.first is not None:
@@ -132,7 +148,11 @@ def route_contour(router, coords, closed, old=frozenset(), fast=False):
                 dests = destinations(j)
                 key = (s.node,j,factor,tuple(node for node,_ in dests))
                 if key not in memo:
-                    memo[key] = search_links(router,LineString(points[i:j+1]),s.node,dests,factor,old)
+                    interval = (j,factor)
+                    if interval not in workspaces:
+                        workspaces[interval] = (LineString(points[i:j+1]), {})
+                    target, workspace = workspaces[interval]
+                    memo[key] = search_links(router,target,s.node,dests,factor,old,workspace)
                 found = memo[key]
                 for node,(cost,parts,length) in found.items():
                     reversal = (router.spacing*2 if s.step and s.step.lines
@@ -163,33 +183,63 @@ def breaks(result, closed):
     pairs = list(zip(result.lines,result.lines[1:]))
     if closed:
         pairs.append((result.lines[-1],result.lines[0]))
-    return sum(not np.allclose(a.coords[-1],b.coords[0],rtol=0,atol=1e-6) for a,b in pairs)
+    return sum(any(abs(x-y)>1e-6 for x,y in zip(a.coords[-1],b.coords[0])) for a,b in pairs)
 
 
-def choose_v5(router, targets, bounds, previous=None, angle=0., fast=False):
+def choose_v5(router, targets, bounds, previous=None, angle=0., fast=False,
+              profile='quality', contour_cache=None):
+    """Fast: one narrow beam. Balanced: selective wide retry. Quality: original V5."""
+    if fast:
+        profile = 'fast'
+    if profile not in ('fast','balanced','quality'):
+        raise ValueError('Unknown V5 routing profile')
     old = {edge_key(p) for p in previous.lines} if previous is not None else set()
     lines,length,gaps,segments = [],0.,0,0
-    diagnostics = dict(route_breaks=0,closed_contours=0,closed_completed=0)
+    diagnostics = dict(route_breaks=0,closed_contours=0,closed_completed=0,
+                       contours_reused=0,wide_retries=0)
+    next_cache = {}
     for points,closed in targets:
         target = [(points,closed)]
-        def option(result):
-            return result,camera_quality(target,result,bounds,angle),breaks(result,closed)
-        first = option(route_contour(router,points,closed,old,fast))
-        options = [first]
-        if not fast and (first[0].gaps or first[2] or first[1]['coverage']<.85):
-            options.append(option(route_contour(router,points[::-1].copy(),closed,old)))
-            if max(x[1]['coverage'] for x in options)<.80:
-                options.append(option(beam_contour(router,points,closed,old)))
-        best = max(options,key=lambda x:(x[1]['score'],x[1]['coverage'],-x[2]))
-        eligible = [x for x in options if x[1]['score']>=best[1]['score']-2.
-                    and x[1]['coverage']>=best[1]['coverage']-.01]
-        result,metrics,broken = max(eligible,key=lambda x:(
-            x[1]['score']-min(3.,.65*x[2]) + (3*overlap(x[0],old) if old else 0.),
-            -x[0].gaps,-x[0].length))
+        key = (bool(closed),np.ascontiguousarray(points,dtype=np.float64).tobytes())
+        cached = contour_cache.get(key) if contour_cache is not None else None
+        if cached is not None:
+            result,broken = cached
+            diagnostics['contours_reused'] += 1
+        elif profile == 'fast':
+            # No alternatives, so avoid redundant per-contour raster scoring.
+            result = route_contour(router,points,closed,old,fast=True)
+            broken = breaks(result,closed)
+        else:
+            def option(result):
+                return result,camera_quality(target,result,bounds,angle),breaks(result,closed)
+            first = option(route_contour(router,points,closed,old,fast=profile=='balanced'))
+            options = [first]
+            if profile == 'balanced':
+                if first[1]['coverage'] < .75 or first[1]['score'] < 68.:
+                    diagnostics['wide_retries'] += 1
+                    options.append(option(route_contour(router,points,closed,old)))
+            elif first[0].gaps or first[2] or first[1]['coverage']<.85:
+                diagnostics['wide_retries'] += 1
+                options.append(option(route_contour(router,points[::-1].copy(),closed,old)))
+                if max(x[1]['coverage'] for x in options)<.80:
+                    diagnostics['wide_retries'] += 1
+                    options.append(option(beam_contour(router,points,closed,old)))
+            best = max(options,key=lambda x:(x[1]['score'],x[1]['coverage'],-x[2]))
+            eligible = [x for x in options if x[1]['score']>=best[1]['score']-2.
+                        and x[1]['coverage']>=best[1]['coverage']-.01]
+            result,metrics,broken = max(eligible,key=lambda x:(
+                x[1]['score']-min(3.,.65*x[2]) + (3*overlap(x[0],old) if old else 0.),
+                -x[0].gaps,-x[0].length))
+        if contour_cache is not None:
+            next_cache[key] = (result,broken)
         diagnostics['route_breaks'] += broken
         diagnostics['closed_contours'] += int(closed)
         diagnostics['closed_completed'] += int(closed and bool(result.lines) and not result.gaps and not broken)
         lines.extend(result.lines); length+=result.length; gaps+=result.gaps; segments+=result.segments
+    if contour_cache is not None:
+        # Keep only exact contours in the immediately preceding frame.
+        contour_cache.clear()
+        contour_cache.update(next_cache)
     return ContinuousResult(lines,length,gaps,segments),diagnostics
 
 

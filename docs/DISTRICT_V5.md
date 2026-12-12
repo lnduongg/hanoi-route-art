@@ -24,3 +24,17 @@ Add `--plan-only` for planning, `--switch-penalty 6` for a lower switch penalty,
 
 ## Validation and remaining work
 Eight synthetic tests passed in an isolated harness using the exact V5 module and equivalent V4 data classes, resampling and edge helpers. Full integration, real Hanoi data, Windows and actual video speed/quality are not verified here. The fast planner, stronger temporal preference and minimap cache target performance but may trade off candidate quality. Persistent graph caching, parallel rendering, explicit scene-aligned block segmentation, automatic water extraction and more sophisticated spur pruning remain future work. Targets (85+ score, <10% missing, <3 gaps, <10 min/30s) are aspirational, not measured results.
+
+## V5.1 — rendering profiles and English cartographic layout
+
+The V5 engine defaults to `--routing-profile balanced`. Use `quality` to retain the original V5 routing search or `fast` to use one narrow beam per contour, without the redundant individual raster scoring. Balanced retries with a wide beam only when coverage is below 75% or the contour fit score is below 68. Fast and balanced reuse exact unchanged individual contours from the previous frame, with a cache reset on scene/camera changes. All rendered frames are still evaluated; no fabricated roads or interpolated geometry. Target interval edge costs are shared across beam origins, and immutable edge properties are memoized. Actual speed and quality changes require real-map benchmarks.
+
+The default video panel is now English and neutral, with native Vietnamese place/road names, a compact locator, route length, experimental fit, visited count, and preserved map/boundary attribution. The cinematic style has less saturated roads and a muted blue route. The output directories have a profile suffix to preserve older benchmarks. First-frame comparison can be skipped without skipping district scoring.
+
+Recommended quick check (24 fps, all 12 historical districts participate unless explicitly filtered):
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v5 --routing-profile fast --samples 2 --canvases 12 --skip-comparison
+```
+
+For full-quality testing use `--routing-profile quality --samples 3 --canvases 20`; omit `--skip-comparison` for the first-frame sheet. New `frames.csv` and `timing.json` fields include individual contour reuse and wide retries. Reducing `--fps` is optional, not implicit. The fast profile can lose shape fidelity; compare metrics and preview before adopting it for the final video.

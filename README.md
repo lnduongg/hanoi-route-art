@@ -146,3 +146,11 @@ Continuous/adaptive routing, fast camera planning, temporal reuse, detailed diag
 ```powershell
 uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 30 --fps 24 --engine v5
 ```
+
+### V5.1 quick preview
+
+English cartographic UI, selectable routing profiles, shared edge-cost cache and exact contour reuse. See [V5.1 notes](docs/DISTRICT_V5.md#v51--rendering-profiles-and-english-cartographic-layout).
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v5 --routing-profile fast --samples 2 --canvases 12 --skip-comparison
+```
