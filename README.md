@@ -154,3 +154,49 @@ English cartographic UI, selectable routing profiles, shared edge-cost cache and
 ```powershell
 uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v5 --routing-profile fast --samples 2 --canvases 12 --skip-comparison
 ```
+
+## V5.3 — experimental Fast-first shape quality
+
+Use the `v53` routing profile to keep the Fast planner and try continuity-oriented
+alternatives for difficult contours. Candidate routes cannot lose measured
+coverage, increase route breaks or increase the missing-interval fraction
+relative to the freshly computed Fast candidate on the same contour and history.
+A small precision/detour tolerance permits useful real-road connectors.
+This is a local selection guard, not a guarantee of improvement across the entire
+video or relative to an independently rendered Fast sequence. No artificial
+segments are drawn. Near-frame reuse is also checked against current source
+coverage and continuity. The prepared-map cache, scene detection, English
+cartographic UI and historical district geography are retained.
+
+```powershell
+uv sync --locked
+uv run python -m unittest tests.test_v53_engine -v
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v5 --routing-profile v53 --samples 2 --canvases 12 --skip-comparison
+```
+
+Output: `output/districts/bad_apple_25s_144f_24fps_cinematic_v5_v53/`.
+The Fast, Balanced and V5.2 profiles remain available. V5.3 is opt-in; no new
+dependencies or changes to local map data. The wide search may be slower than Fast.
+
+To compare against the existing Fast run (identical time, FPS and source):
+
+```powershell
+uv run python tools/compare_previews.py --source data/input/bad_apple.mp4 --baseline output/districts/bad_apple_25s_144f_24fps_cinematic_v5_fast --candidate output/districts/bad_apple_25s_144f_24fps_cinematic_v5_v53
+```
+
+The benchmark saves `metrics.json` and timestamp-aligned triptych PNGs in
+`output/benchmarks/v53/`, including frames with the poorest candidate coverage.
+Inspect the image comparisons and video motion, not just the legacy fit score.
+It reports matched camera frames and excludes blank source frames from its quality
+averages. A different camera or scene reset can affect temporal measurements.
+`shape_accepted` counts selected wide/reverse alternatives, not guaranteed repaired
+gaps. `approx_reused` counts accepted near-contour reuse.
+
+Quality targets are provisional: 85% coverage, at most 3 route breaks per frame,
+at most 15% missing contour length, 60% edge retention, and 45 seconds or less
+for six seconds of preview rendering (excluding map preparation and planning).
+The 11 V5.3 synthetic tests passed in an isolated harness with the V5.3 module,
+route search and equivalent Fast dispatch; raster quality was mocked in the
+exact-reuse test. Full repository integration and Hanoi video metrics require
+local validation with real map and source files. Do not render the full video
+until the short comparison shows a visible improvement.
