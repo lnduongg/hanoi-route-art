@@ -191,14 +191,19 @@ class District:
 
 
 def build_district(row, graph, edges):
-    from .smart_routing import LocalRouter
+    from .continuous_routing import ContinuousRouter
     sub, subset = strict_subgraph(graph, edges, row.geometry)
-    bounds = choose_canvas(row.geometry, [(d["x"],d["y"]) for _,d in sub.nodes(data=True)])
+    # Judge road coverage using both intersections and the real interior of edges.
+    samples = [np.asarray([(d["x"],d["y"]) for _,d in sub.nodes(data=True)])]
+    for fraction in (.2,.4,.6,.8):
+        points = subset.geometry.interpolate(fraction,normalized=True)
+        samples.append(np.column_stack((points.x,points.y)))
+    bounds = choose_canvas(row.geometry,np.concatenate(samples))
     width = bounds[1]-bounds[0]
     p = replace(load_preset("urban"), spacing_m=max(12.,width*0.0225),
                 tolerance_m=max(5.,width*0.00625), lazy_costs=True,
                 max_snap_m=max(20.,width*0.035))
-    router = LocalRouter(sub, subset, p)
+    router = ContinuousRouter(sub, subset, p)
     print(f"[DISTRICT] {row.district_id}: {len(sub):,} nodes; "
           f"{sub.number_of_edges():,} edges; canvas {width/1000:.2f} km", flush=True)
     return District(row.district_id,row.name_vi,row.geometry,sub,subset,bounds,p,router)

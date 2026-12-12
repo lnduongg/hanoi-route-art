@@ -42,7 +42,9 @@ def quality(targets,result,bounds,tolerance_px=4.):
     precision *= min(1.,visible/max(geometric_length,1e-9))
     detour = min(1.,sum(line.length for line in target)/max(result.length,1e-9))
     continuity = max(0.,1.-result.gaps/max(result.segments,1))
-    score = 100*(.45*coverage+.35*precision+.1*detour+.1*continuity)
+    # A high precision on a small fragment must not compensate for missing art.
+    f2 = 5*coverage*precision/(4*precision+coverage) if coverage+precision else 0.
+    score = 100*f2*(.8+.2*continuity)*(.85+.15*detour)
     return {"score":score,"coverage":coverage,"precision":precision,"detour":detour,
             "continuity":continuity,"blank":False}
 

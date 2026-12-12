@@ -135,7 +135,7 @@ def compare_command(args):
     project = prepare(args)
     contours = pixel_contours(image,args.invert)
     evaluations = [evaluate(d,contours) for d in project.contexts]
-    directory = OUTPUT_DIR/"districts"/f"{args.input.stem}_{args.style}"
+    directory = OUTPUT_DIR/"districts"/f"{args.input.stem}_{args.style}_v2"
     write_comparison(project,evaluations,directory)
     print(f"[DONE] Comparison in {perf_counter()-start:.1f}s",flush=True)
 
@@ -152,10 +152,12 @@ def run_command(args):
     start_time = perf_counter()
     if not args.video.is_file():
         raise FileNotFoundError(args.video)
-    values = [args.start,args.duration,args.fps,args.block_seconds,args.switch_penalty]
+    values = [args.start,args.duration,args.block_seconds,args.switch_penalty]
+    if args.fps is not None:
+        values.append(args.fps)
     if not all(math.isfinite(v) for v in values):
         raise ValueError("Preview options must be finite")
-    if args.start<0 or args.duration<0 or not 0<args.fps<=60 or args.block_seconds<=0 or args.switch_penalty<0:
+    if args.start<0 or args.duration<0 or (args.fps is not None and not 0<args.fps<=60) or args.block_seconds<=0 or args.switch_penalty<0:
         raise ValueError("Invalid preview interval, FPS, block or switching penalty")
     cap = cv2.VideoCapture(str(args.video))
     writer = None
@@ -167,6 +169,8 @@ def run_command(args):
         source_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if not math.isfinite(source_fps) or source_fps<=0 or source_count<=0:
             raise ValueError("Video FPS/frame count unavailable")
+        if args.fps is None:
+            args.fps = min(60.,source_fps)
         duration = source_count/source_fps
         seconds = duration-args.start if args.duration==0 else min(args.duration,duration-args.start)
         count = int(math.floor(seconds*args.fps+1e-9))
@@ -175,7 +179,7 @@ def run_command(args):
         block_size = max(1,int(round(args.block_seconds*args.fps)))
         blocks = [(a,min(a+block_size,count)) for a in range(0,count,block_size)]
         project = prepare(args)
-        directory = OUTPUT_DIR/"districts"/f"{args.video.stem}_{args.start:g}s_{count}f_{args.fps:g}fps_{args.style}"
+        directory = OUTPUT_DIR/"districts"/f"{args.video.stem}_{args.start:g}s_{count}f_{args.fps:g}fps_{args.style}_v2"
         directory.mkdir(parents=True,exist_ok=True)
         sample_rows,scores = [],[]
         def source_index(output_index):
@@ -223,6 +227,9 @@ def run_command(args):
         if not writer.isOpened():
             raise RuntimeError("MP4 video writer unavailable; comparison and plan were saved")
         history = []
+        frame_rows = []
+        decoded_index = -1
+        decoded = None
         for block,((a,b),j) in enumerate(zip(blocks,chosen)):
             district = project.contexts[j]
             if not history or history[-1]!=district.name:
@@ -230,8 +237,20 @@ def run_command(args):
             print(f"[VIDEO] Block {block+1}/{len(blocks)}: {district.name}",flush=True)
             for index in range(a,b):
                 timestamp = args.start+index/args.fps
-                frame = read_video_frame(cap,source_index(index))
-                evaluation = evaluate(district,pixel_contours(frame,args.invert))
+                wanted = source_index(index)
+                if decoded_index < 0 or wanted < decoded_index or wanted-decoded_index>8:
+                    decoded = read_video_frame(cap,wanted)
+                    decoded_index = wanted
+                while decoded_index<wanted:
+                    ok,decoded = cap.read()
+                    if not ok:
+                        raise RuntimeError(f"Cannot decode video frame {decoded_index+1}")
+                    decoded_index += 1
+                evaluation = evaluate(district,pixel_contours(decoded,args.invert))
+                _,result,metrics = evaluation
+                frame_rows.append({"frame":index,"timestamp":timestamp,"district_id":district.key,
+                                   **metrics,"length_km":result.length/1000,
+                                   "gaps":result.gaps,"segments":result.segments})
                 image = render_frame(project,district,evaluation,timestamp,duration,history)
                 writer.write(cv2.cvtColor(np.asarray(image),cv2.COLOR_RGB2BGR))
                 if index%max(1,int(args.fps))==0:
@@ -249,6 +268,10 @@ def run_command(args):
                 raise RuntimeError(f"Incomplete preview: {actual}/{count} frames")
         finally:
             check.release()
+        with (directory/"frames.csv").open("w",encoding="utf-8-sig",newline="") as f:
+            frame_csv = csv.DictWriter(f,fieldnames=list(frame_rows[0]))
+            frame_csv.writeheader()
+            frame_csv.writerows(frame_rows)
         temporary.replace(destination)
         temporary = None
         print(f"[DONE] Silent preview: {destination} ({perf_counter()-start_time:.1f}s)",flush=True)
@@ -278,7 +301,7 @@ def add_district_commands(sub):
     run.add_argument("--video",type=Path,required=True)
     run.add_argument("--start",type=float,default=0.)
     run.add_argument("--duration",type=float,default=12.,help="seconds; 0 means all remaining video")
-    run.add_argument("--fps",type=float,default=5.)
+    run.add_argument("--fps",type=float,default=None,help="output FPS; defaults to source FPS (max 60)")
     run.add_argument("--block-seconds",type=float,default=4.)
     run.add_argument("--switch-penalty",type=float,default=12.)
     run.add_argument("--plan-only",action="store_true",help="score blocks and save plan without video")

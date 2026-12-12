@@ -80,17 +80,17 @@ The new district commands reuse the saved full-Hanoi GraphML and city boundary. 
 ### One command: compare, plan and render
 
 ```powershell
-uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 16 --fps 5
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24
 ```
 
 The engine extracts strict district subgraphs from the existing full-Hanoi graph in memory, chooses a fixed interior canvas with road-density scoring for each district, renders stable background maps with road names and district boundaries, scores two sampled frames per 4-second block in all usable districts, selects a sequence by dynamic programming (12-point switch penalty), and renders the chosen districts at the requested FPS. It outputs a silent 1920x1080 MP4 with a Vietnamese district panel, actual score and length, history and a district locator. This is a preview, not yet production audio/video export. The 4-second blocks are not detected scene cuts. A district may still score poorly on intermediate frames; selection is based on the two samples rather than every frame. Low scores remain visible.
 
-Output: `output/districts/bad_apple_25s_80f_5fps_cinematic/`:
+Output: `output/districts/bad_apple_25s_144f_24fps_cinematic_v2/`:
 - `first_frame/comparison.png`, individual district PNGs, `scores.csv`, `failures.json`;
 - `samples.csv` and `plan.json` with actual candidate scores, selected blocks and failed districts;
-- `preview.mp4` (silent, hard cuts at block transitions).
+- `preview.mp4` (silent, hard cuts at block transitions) and `frames.csv` with actual per-frame scores, coverage and gap counts.
 
-Use `--duration 0` for the entire remaining source, but start with a short preview: setup and routing across 12 districts are not benchmarked and full video processing can take substantial time. `--plan-only` skips video rendering. `--fps 10` changes sample output rate; `--block-seconds 4` and `--switch-penalty 12` are experimental defaults. Assumes constant source FPS and a decodable MP4. The original source video/audio is not included or modified.
+Use `--duration 0` for the entire remaining source, but start with a short preview: setup and routing across 12 districts are not benchmarked and full video processing can take substantial time. `--plan-only` skips video rendering. `--fps 24` or `--fps 30` gives smoother motion; omitting FPS uses source FPS capped at 60. Sequential decoding avoids unnecessary seeks during rendering. V2 output folders use a suffix so prior results are preserved. Higher FPS increases the number of frames to route; `--block-seconds 4` and `--switch-penalty 12` are experimental defaults. Assumes constant source FPS and a decodable MP4. The original source video/audio is not included or modified.
 
 ### Optional comparison only
 
@@ -101,7 +101,7 @@ uv run python main.py district compare --input data/input/bad_apple_frame.png --
 
 Both commands support `--districts dong_da cau_giay hoan_kiem` for a subset, `--no-road-labels`, `--no-boundaries` (main map only), `--invert`, and `--water <local-polygon.geojson>`. Without the optional water file, water is not drawn or invented. The map uses actual walking-graph roads, not Google tiles or a complete car-road layer. Labels are chosen once per district camera, major/local roads are distinguished, shared boundaries are unioned, and the route is drawn above labels. The panel always attributes historical boundaries. Check Vietnamese glyphs on the actual system. Style TOML files can be edited without changing routing.
 
-Strict routing excludes edges whose full geometry leaves the historical polygon. The largest strongly connected component is used. Candidate snapping considers up to three nearby nodes; each segment is limited to a real-edge corridor and length budget. If a segment is impossible, it is omitted and reported as a gap, not joined with fabricated straight lines. Scores are heuristic: pixel coverage 45%, precision 35%, detour ratio 10%, continuity 10%. They do not establish legal walkability or exact artistic accuracy. The entire art frame is kept in the safe canvas; viewport padding is fixed. Backgrounds are reused in memory within a command, not yet persisted across runs. District subgraphs are not written separately yet. No existing map/image command or local graph is overwritten.
+Strict routing excludes edges whose full geometry leaves the historical polygon. The largest strongly connected component is used. Continuity-first routing (v2) subdivides long simplified edges into smaller real geometry segments, shares nodes for exact reversed copies, and never connects crossing roads without original topology. The router anchors successive segments, tries up to five nearby nodes, then widens the corridor within a cap or bridges up to three waypoint intervals along the target contour. If no path is possible, it reports a gap instead of fabricating a connection. The score is now a coverage-weighted F2 of coverage and precision, multiplied by continuity and detour penalties. Scores from v1 are not directly comparable. They do not establish legal walkability or exact artistic accuracy. The entire art frame is kept in the safe canvas; viewport padding is fixed. Backgrounds are reused in memory within a command, not yet persisted across runs. District subgraphs are not written separately yet. No existing map/image command or local graph is overwritten.
 
 Tests: `uv run python -m unittest discover -s tests -v`. See [integrated validation notes](docs/B11_B14_DISTRICT_INTEGRATION.md).
 
