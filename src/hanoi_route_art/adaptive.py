@@ -118,24 +118,29 @@ def overlap(result, previous):
     return sum(line.length for line in result.lines if edge_key(line) in previous)/max(total,1e-9)
 
 
-def choose_route(router, targets, bounds, previous=None):
+def choose_route(router, targets, bounds, previous=None, angle=0.):
     """Choose whole-contour alternatives; reject cleanup that removes wanted art."""
+    if angle:
+        from .camera import camera_quality
+        measure = lambda t,r,b: camera_quality(t,r,b,angle)
+    else:
+        measure = quality
     old = {edge_key(line) for line in previous.lines} if previous is not None else set()
     lines,length,gaps,segments = [],0.,0,0
     for points,closed in targets:
         target = [(points,closed)]
         forward = router.route_paths(target)
-        first_score = quality(target,forward,bounds)
+        first_score = measure(target,forward,bounds)
         raw = [(forward,first_score)]
         if first_score['score']<92 or forward.gaps:
             reverse = router.route_paths([(points[::-1].copy(),closed)])
-            raw.append((reverse,quality(target,reverse,bounds)))
+            raw.append((reverse,measure(target,reverse,bounds)))
         options = []
         for route,metrics in raw:
             options.append((route,metrics))
             clean = cancel_backtracks(route)
             if clean.lines and len(clean.lines)<len(route.lines):
-                cm = quality(target,clean,bounds)
+                cm = measure(target,clean,bounds)
                 if cm['coverage']+0.005>=metrics['coverage'] and cm['score']>=metrics['score']:
                     options.append((clean,cm))
         best,bm = max(options,key=lambda x:(x[1]['score'],x[1]['coverage'],-x[0].length))

@@ -15,7 +15,7 @@ DIRECTORY = CACHE_DIR/"district_v3_backgrounds"
 def fingerprint(water):
     preset = load_preset("full_hanoi")
     paths = [preset.graph_path,preset.boundary_path,DISTRICT_FILE,
-             Path(__file__),Path(__file__).with_name("map_layers.py"),
+             Path(__file__),Path(__file__).with_name("map_layers.py"),Path(__file__).with_name("camera.py"),
              Path(font(15).path)]
     if water is not None:
         paths.append(Path(water))
@@ -29,7 +29,8 @@ def fingerprint(water):
 def get_background(project,district):
     if district.background is not None:
         return district.background
-    key = sha256(json.dumps([project.cache_stamp,list(district.bounds),project.style,
+    angle = getattr(district,"angle",0)
+    key = sha256(json.dumps([project.cache_stamp,list(district.bounds),project.style,angle,
                              MAP_W,MAP_H],sort_keys=True).encode()).hexdigest()
     memory = project.backgrounds
     if key in memory:
@@ -46,8 +47,11 @@ def get_background(project,district):
         except OSError:
             image = None
     if image is None:
-        image = draw_background(project.map_edges,project.districts,pad_bounds(district.bounds),
-                                project.style,project.water)
+        edges,districts,water = project.map_edges,project.districts,project.water
+        if angle:
+            from .camera import rotated_layers
+            edges,districts,water = rotated_layers(edges,districts,water,district.bounds,angle)
+        image = draw_background(edges,districts,pad_bounds(district.bounds),project.style,water)
         if project.cache_stamp:
             tmp = None
             try:

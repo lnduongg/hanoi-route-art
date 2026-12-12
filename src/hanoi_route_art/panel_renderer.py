@@ -41,7 +41,9 @@ def compose(map_image,district,result,metrics,districts,*,time=0.,duration=None,
     draw.line((x,112,WIDTH-28,112),fill="#394653",width=1)
     text(135,"KHU VỰC HIỆN TẠI",18)
     text(166,district.name,35,"#60A5FA",True)
-    text(215,"Quận cũ • Địa giới 2020",17)
+    angle = getattr(district,"angle",0)
+    epoch = "Quận cũ • Địa giới 2020"
+    text(215,epoch+(f" • Góc {angle:+g}°" if angle else ""),17)
     text(260,f"{result.length/1000:.2f} km",30,"#E1EAF2",True)
     text(302,"Tổng chiều dài các lượt qua cạnh",16)
     text(346,"Điểm bám hình (thử nghiệm)",17)

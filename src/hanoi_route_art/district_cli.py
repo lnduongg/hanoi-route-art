@@ -65,7 +65,7 @@ def prepare(args):
         raise RuntimeError("No district has a usable connected graph and canvas")
     print(f"[DISTRICT] Ready: {len(contexts)}/{len(wanted)}; failed: {len(failures)}",flush=True)
     from .background_cache import fingerprint
-    stamp = fingerprint(args.water) if getattr(args,"engine","v2")=="v3" else None
+    stamp = fingerprint(args.water) if getattr(args,"engine","v2") in ("v3","v4") else None
     return Project(districts,contexts,style,args.style=="debug",failures,edges,water,stamp)
 
 
@@ -86,6 +86,18 @@ def pixel_contours(frame,invert=False):
 def evaluate(district,contours,previous=None):
     targets = [(visible_path_to_world(p,closed,district.bounds,(MASK_HEIGHT,MASK_WIDTH)),closed)
                for p,closed in contours]
+    if getattr(district,"engine",None)=="v4":
+        from .camera import rotate_points, camera_quality
+        from .global_routing import choose_global, missing_length
+        angle = district.angle
+        targets = [(rotate_points(p,district.bounds,angle),closed) for p,closed in targets]
+        result = choose_global(district.router,targets,district.bounds,previous,angle)
+        metrics = camera_quality(targets,result,district.bounds,angle)
+        total,missing = missing_length(targets,result,district.bounds)
+        metrics.update(target_length_km=total/1000,missing_contour_km=missing/1000,
+                       missing_contour_fraction=missing/total if total else 0.,
+                       camera_angle_deg=angle)
+        return targets,result,metrics
     if hasattr(district,"canvas_id"):
         from .adaptive import choose_route
         result = choose_route(district.router,targets,district.bounds,previous)
@@ -97,7 +109,9 @@ def evaluate(district,contours,previous=None):
 def render_frame(project,district,evaluation,time=0.,duration=None,history=()):
     targets,result,metrics = evaluation
     from .background_cache import get_background
-    map_image = draw_route(get_background(project,district),result,targets,pad_bounds(district.bounds),
+    from .camera import rotate_evaluation
+    draw_targets,draw_result = rotate_evaluation(targets,result,district.bounds,getattr(district,"angle",0))
+    map_image = draw_route(get_background(project,district),draw_result,draw_targets,pad_bounds(district.bounds),
                            project.style,project.debug)
     return compose(map_image,district,result,metrics,project.districts,
                    time=time,duration=duration,history=history)
@@ -150,7 +164,7 @@ def compare_command(args):
         raise ValueError("Cannot read input image")
     project = prepare(args)
     contours = pixel_contours(image,args.invert)
-    if args.engine=="v3":
+    if args.engine in ("v3","v4"):
         from .adaptive_pipeline import compare_adaptive
         project,evaluations = compare_adaptive(project,contours,args)
     else:
@@ -200,11 +214,12 @@ def run_command(args):
         block_size = max(1,int(round(args.block_seconds*args.fps)))
         blocks = [(a,min(a+block_size,count)) for a in range(0,count,block_size)]
         project = prepare(args)
+        prepared_at = perf_counter()
         directory = OUTPUT_DIR/"districts"/f"{args.video.stem}_{args.start:g}s_{count}f_{args.fps:g}fps_{args.style}_{args.engine}"
         directory.mkdir(parents=True,exist_ok=True)
         def source_index(output_index):
             return min(source_count-1,int((args.start+output_index/args.fps)*source_fps))
-        if args.engine=="v3":
+        if args.engine in ("v3","v4"):
             from .adaptive_pipeline import plan_adaptive
             def read_contours(index):
                 return pixel_contours(read_video_frame(cap,source_index(index)),args.invert)
@@ -246,7 +261,16 @@ def run_command(args):
             "switch_penalty":args.switch_penalty,"engine":args.engine,"blocks":plan,"failed_districts":project.failures
         },ensure_ascii=False,indent=2),encoding="utf-8")
         print(f"[PLAN] Saved {directory/'plan.json'}",flush=True)
+        planned_at = perf_counter()
+        def save_timing(render_seconds):
+            (directory/"timing.json").write_text(json.dumps({
+                "engine":args.engine,"setup_seconds":prepared_at-start_time,
+                "planning_seconds":planned_at-prepared_at,"render_seconds":render_seconds,
+                "total_seconds":perf_counter()-start_time,"planned_frames":count,
+                "rendered_frames":count if render_seconds is not None else 0
+            },indent=2),encoding="utf-8")
         if args.plan_only:
+            save_timing(None)
             return
         temporary = directory/"preview.tmp.mp4"
         destination = directory/"preview.mp4"
@@ -285,7 +309,7 @@ def run_command(args):
                 row = {"frame":index,"timestamp":timestamp,"district_id":district.key,
                        **metrics,"length_km":result.length/1000,
                        "gaps":result.gaps,"segments":result.segments}
-                if args.engine=="v3":
+                if args.engine in ("v3","v4"):
                     row.update(canvas_id=camera,edge_retention=(
                         overlap(result,{edge_key(line) for line in previous.lines})
                         if previous is not None and result.lines and previous.lines else None))
@@ -314,6 +338,7 @@ def run_command(args):
             frame_csv.writerows(frame_rows)
         temporary.replace(destination)
         temporary = None
+        save_timing(perf_counter()-planned_at)
         print(f"[DONE] Silent preview: {destination} ({perf_counter()-start_time:.1f}s)",flush=True)
     finally:
         cap.release()
@@ -339,10 +364,11 @@ def add_district_commands(sub):
     common.add_argument("--no-road-labels",action="store_true")
     common.add_argument("--no-boundaries",action="store_true",help="hide main map boundaries, not panel locator")
     common.add_argument("--invert",action="store_true")
-    common.add_argument("--engine",choices=("v2","v3"),default="v3")
+    common.add_argument("--engine",choices=("v2","v3","v4"),default="v3")
     common.add_argument("--canvases",type=int,default=20,help="V3 candidate cameras per district (maximum)")
     common.add_argument("--shortlist",type=int,default=1,help="V3 extra candidates per district beyond the fixed camera")
-    common.add_argument("--samples",type=int,default=3,help="V3 sample frames per block")
+    common.add_argument("--samples",type=int,default=3,help="V3/V4 sample frames per block")
+    common.add_argument("--no-rotation",action="store_true",help="V4: search north-up cameras only")
     compare = actions.add_parser("compare",parents=[common],help="render and rank one image in every district")
     compare.add_argument("--input",type=Path,required=True)
     compare.set_defaults(handler=compare_command)

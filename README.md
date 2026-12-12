@@ -128,3 +128,13 @@ uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 -
 ```
 
 Output: `output/districts/bad_apple_25s_144f_24fps_cinematic_v3/`. V2 output paths remain unchanged. Higher search budgets (`--canvases 30 --shortlist 2`) may improve quality but take longer; actual Hanoi performance is unverified. No new dependencies. The preview is silent.
+
+## District V4 — experimental global contour routing
+
+Use `--engine v4` to enable bounded beam search, repair of missing intervals, rotated cameras and length-weighted missing-contour diagnostics. V3 remains the default and is unchanged when selected explicitly. No new dependencies.
+
+```powershell
+uv run python main.py district run --video data/input/bad_apple.mp4 --start 25 --duration 6 --fps 24 --engine v4
+```
+
+See [V4 design, tests and limitations](docs/DISTRICT_V4.md). Results are experimental; V4 may be slower and is not yet validated on the full Hanoi graph.

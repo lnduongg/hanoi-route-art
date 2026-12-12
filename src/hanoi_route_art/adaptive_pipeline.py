@@ -5,9 +5,25 @@ from .adaptive import make_pool, sample_pixels, shortlist, select_sparse_sequenc
 
 
 def pools_for(project,args):
-    pools = {d.key:make_pool(d,args.canvases) for d in project.contexts}
-    print(f"[V3] {sum(map(len,pools.values()))} candidate cameras across {len(pools)} districts",flush=True)
+    if args.engine=="v4":
+        from .camera import camera_pool
+        angles = () if args.no_rotation else (-30,-15,15,30)
+        pools = {d.key:camera_pool(d,args.canvases,angles) for d in project.contexts}
+    else:
+        pools = {d.key:make_pool(d,args.canvases) for d in project.contexts}
+    print(f"[{args.engine.upper()}] {sum(map(len,pools.values()))} candidate cameras across {len(pools)} districts",flush=True)
     return pools
+
+
+def candidates_for(pool,samples,args,retain=None):
+    if args.engine!="v4":
+        return shortlist(pool,samples,args.shortlist,retain)
+    from .camera import camera_proxy
+    ranked = sorted(pool[1:],key=lambda d:(-camera_proxy(d,samples),d.canvas_id))
+    chosen = {d.canvas_id:d for d in [pool[0],*ranked[:args.shortlist]]}
+    if retain is not None:
+        chosen[retain.canvas_id] = retain
+    return list(chosen.values())
 
 
 def compare_adaptive(project,contours,args):
@@ -15,11 +31,11 @@ def compare_adaptive(project,contours,args):
     samples = [sample_pixels(contours)]
     contexts,evaluations = [],[]
     for key,pool in pools_for(project,args).items():
-        options = [(d,evaluate(d,contours)) for d in shortlist(pool,samples,args.shortlist)]
+        options = [(d,evaluate(d,contours)) for d in candidates_for(pool,samples,args)]
         d,ev = max(options,key=lambda pair:pair[1][2]["score"])
         contexts.append(d)
         evaluations.append(ev)
-        print(f"[V3] {d.canvas_id}: {ev[2]['score']:.1f}",flush=True)
+        print(f"[{args.engine.upper()}] {d.canvas_id}: {ev[2]['score']:.1f}",flush=True)
     return replace(project,contexts=contexts),evaluations
 
 
@@ -36,7 +52,7 @@ def plan_adaptive(project,blocks,read_contours,args,directory,duration):
         first_contexts,first_evs = [],[]
         for key,pool in pools.items():
             first_options = []
-            candidates = shortlist(pool,samples,args.shortlist,retained.get(key))
+            candidates = candidates_for(pool,samples,args,retained.get(key))
             for d in candidates:
                 evaluations = [evaluate(d,c) for c in contours]
                 metrics = [ev[2] for ev in evaluations]
@@ -53,7 +69,7 @@ def plan_adaptive(project,blocks,read_contours,args,directory,duration):
                 d,ev = max(first_options,key=lambda pair:pair[1][2]["score"])
                 first_contexts.append(d)
                 first_evs.append(ev)
-            print(f"[V3] block {block+1}/{len(blocks)} {key}: {len(candidates)} cameras",flush=True)
+            print(f"[{args.engine.upper()}] block {block+1}/{len(blocks)} {key}: {len(candidates)} cameras",flush=True)
         if block==0:
             write_comparison(replace(project,contexts=first_contexts),first_evs,
                              directory/"first_frame",args.start,duration)
@@ -68,4 +84,6 @@ def plan_adaptive(project,blocks,read_contours,args,directory,duration):
                      "district_id":d.key,"name":d.name,"canvas_id":d.canvas_id,
                      "bounds":list(d.bounds),"score":scores[i][d.canvas_id],
                      "candidate_scores":scores[i]})
+        if args.engine=="v4":
+            plan[-1]["camera_angle_deg"] = d.angle
     return plan,planned,sample_rows
