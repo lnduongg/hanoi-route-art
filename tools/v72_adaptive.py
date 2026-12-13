@@ -315,7 +315,7 @@ def evaluate_block(planner,selected,lo,hi,features,source,args,prior=None):
         raw=collect_details(roads,fs,c,main_keys,args.max_thin,args.max_particles,args.stroke_budget)
         old=scores(mask,fs,main,raw,c)
         trial,diag=recover_details(roads,fs,c,main_keys,raw,previous_records,args)
-        new=scores(mask,fs,main,trial,c)
+        new=scores(mask,fs,main,trial,c) if diag["recovery_accepted"] else old
         ok=guard(old,new,args.guard_slack)
         # Account for rejected recovery work as well.
         chosen=trial if ok else raw
@@ -359,6 +359,11 @@ def alternate_camera(factory,regions,primary,gate,args,minimum,lo,hi,features,so
         if any(b[2]!=cam for b in blocks):
             raise RuntimeError("Unexpected alternate camera")
         trial,_=evaluate_block(p,cam,lo,hi,features,source,args)
-        if block_guard(best,trial,args):
+        primary_ok=all(
+            (not gate(baseline[i]["main"][0]) or gate(trial[i]["main"][0]))
+            and all(trial[i]["main"][0][k]>=baseline[i]["main"][0][k]
+                    for k in ("routed","closed_routed"))
+            for i in baseline)
+        if primary_ok and block_guard(baseline,trial,args) and block_guard(best,trial,args):
             best,chosen=trial,cam
     return chosen,best,attempts
