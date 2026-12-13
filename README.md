@@ -281,3 +281,19 @@ uv run python tools/v70_feature_lab.py --video data/input/bad_apple.mp4 --starts
 
 The comparisons show image-space targets, not actual road paths. Feature-aware
 routing is the next milestone.
+
+
+## V7.1 — Feature-aware road routing (experimental)
+
+V6.7 remains the routing baseline. Adaptive silhouettes use the existing quality
+planner; independent thin features and particles use bounded local road searches.
+All rendered geometry follows actual graph edges. See [V7.1 instructions and
+limitations](docs/V71_FEATURE_ROUTING.md).
+
+```powershell
+uv run python -m unittest discover -s tools -p "test_v71_features_routing.py" -v
+uv run python tools/v71_feature_lab.py --graph data/maps/hanoi_full_walk.graphml --video data/input/bad_apple.mp4 --starts 180 --duration 2 --fps 24 --output output/v71_180
+```
+
+The source-aligned road benchmark and five-scene legacy comparison are required
+before accepting this experimental version. No full-length speedup is claimed.
