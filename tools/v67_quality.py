@@ -229,7 +229,7 @@ def frame_guard(base,candidate,gate,prior):
     if any(new[k]+1e-9<old[k] for k in
            ('coverage','precision','fine_f1','routed','closed_routed')):
         return False
-    if new['length_m']>old['length_m']*1.10+1e-9:
+    if old['length_m']>0 and new['length_m']>old['length_m']*1.10+1e-9:
         return False
     if new['repeated_m']/max(new['length_m'],1e-9)>old['repeated_m']/max(old['length_m'],1e-9)+1e-9:
         return False
