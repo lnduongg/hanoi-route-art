@@ -45,12 +45,30 @@ def cleanup(roads,chain,target,tol,closed):
     return chain,initial,current
 
 
-def evaluate(roads,cs,camera,clean=True):
+def repair_missing(roads,q,closed,tol,target):
+    """Try alternate direction and bounded wider search, score at original tolerance."""
+    best=None; best_score=-1.
+    for shape,t in ((q[::-1],tol),(q,tol*1.25),(q[::-1],tol*1.25),(q,tol*1.5),(q[::-1],tol*1.5)):
+        chain=route(roads,shape,closed,t)
+        if not chain: continue
+        d,e,_,_=stats(roads,chain,target,tol)
+        cov=float(np.mean(d<=tol)); prec=float(np.mean(e<=tol))
+        if cov<.80 or prec<.65: continue
+        score=2*cov*prec/max(cov+prec,1e-9)
+        if score>best_score: best,best_score=chain,score
+        if cov>=.95 and prec>=.85: break
+    return best
+
+
+def evaluate(roads,cs,camera,clean=True,repair=True):
     tol=max(camera[2]*.012,12.); hits=total=good=drawn=fine_hit=fine_good=0
-    length=repeat=base_length=base_repeat=0.; routed=closed_ok=0; paths=[]; keys=set()
+    length=repeat=base_length=base_repeat=0.; routed=closed_ok=repaired=0; paths=[]; keys=set()
     for p,closed in cs:
         q=transform(p,camera); target=sample(q,max(tol*.22,3.)); total+=len(target)
         chain=route(roads,q,closed,tol)
+        if not chain and clean and repair:
+            chain=repair_missing(roads,q,closed,tol,target)
+            repaired+=int(chain is not None)
         if not chain: continue
         if clean: chain,initial,s=cleanup(roads,chain,target,tol,closed)
         else: initial=s=stats(roads,chain,target,tol)
@@ -67,7 +85,7 @@ def evaluate(roads,cs,camera,clean=True):
     if not cs: score=cov=prec=fine=1.
     return dict(score=score,coverage=cov,precision=prec,fine_f1=fine,contours=len(cs),routed=routed,
                 closed_required=sum(c for _,c in cs),closed_routed=closed_ok,length_m=length,repeated_m=repeat,
-                baseline_length_m=base_length,baseline_repeated_m=base_repeat),paths,keys
+                baseline_length_m=base_length,baseline_repeated_m=base_repeat,repaired_contours=repaired),paths,keys
 
 
 def choose(regions,samples,previous,top,margin):
@@ -122,9 +140,11 @@ def main():
     src.add_argument('--graph',type=Path); src.add_argument('--region',action='append',metavar='NAME=GRAPHML')
     ap.add_argument('--video',type=Path,required=True); ap.add_argument('--start',type=float,default=25); ap.add_argument('--duration',type=float,default=2)
     ap.add_argument('--fps',type=float,default=24); ap.add_argument('--block-seconds',type=float,default=3); ap.add_argument('--top',type=int,default=3)
+    ap.add_argument('--samples',type=int,default=5,help='Frame samples per camera block')
+    ap.add_argument('--no-repair',action='store_true',help='Disable missing-contour fallback')
     ap.add_argument('--legacy-districts',action='store_true',help='Display historical boundary attribution')
     ap.add_argument('--switch-margin',type=float,default=.045); ap.add_argument('--output',type=Path,default=Path('output/v61')); args=ap.parse_args()
-    if args.start<0 or min(args.duration,args.fps,args.block_seconds)<=0 or args.top<1: ap.error('Invalid preview settings')
+    if args.start<0 or min(args.duration,args.fps,args.block_seconds)<=0 or args.top<1 or args.samples<1: ap.error('Invalid preview settings')
     specs=[('Central Hanoi',args.graph)] if args.graph else [(n,Path(p)) for n,p in (s.split('=',1) for s in args.region)]
     if len(set(n for n,_ in specs))!=len(specs): ap.error('Duplicate region name')
     args.output.mkdir(parents=True,exist_ok=True); t=perf_counter(); regions=[]
@@ -144,7 +164,7 @@ def main():
         writer=cv2.VideoWriter(str(temp),cv2.VideoWriter_fourcc(*'mp4v'),args.fps,(1280,720))
         if not writer.isOpened(): raise RuntimeError('Cannot open MP4 writer')
         for a in range(0,count,block):
-            b=min(a+block,count); t=perf_counter(); ids=sorted({a,(a+b-1)//2,b-1})
+            b=min(a+block,count); t=perf_counter(); ids=sorted(set(np.rint(np.linspace(a,b-1,min(args.samples,b-a))).astype(int).tolist()))
             selected,options=choose(regions,[read(i) for i in ids],previous,args.top,args.switch_margin)
             planning+=perf_counter()-t; idx,c=selected; name,roads=regions[idx]
             plans.append(dict(start_frame=a,end_frame=b,region=name,camera=c,candidates=options))
@@ -153,7 +173,7 @@ def main():
             if name not in used: used.append(name)
             print('[BLOCK]',a,b,name,c,flush=True); bg,pix=background(roads,c); t=perf_counter()
             for i in range(a,b):
-                m,paths,keys=evaluate(roads,read(i),c); sec=args.start+i/args.fps
+                m,paths,keys=evaluate(roads,read(i),c,repair=not args.no_repair); sec=args.start+i/args.fps
                 retention=None if not previous_keys or not keys else len(keys&previous_keys)/len(keys|previous_keys)
                 previous_keys=keys; m.update(frame=i,timestamp=sec,region=name,edge_jaccard=retention); rows.append(m)
                 img=compose(bg,pix,paths,name,used,sec,total,m,args.legacy_districts); writer.write(img)
@@ -170,7 +190,7 @@ def main():
     valid=[m for m in rows if m['contours']]; mean=lambda k:float(np.mean([m[k] for m in valid])) if valid else None
     summary=dict(frames=len(rows),nonblank=len(valid),coverage=mean('coverage'),precision=mean('precision'),fine_f1=mean('fine_f1'),complete_frames=sum(m['routed']==m['contours'] for m in valid),
                  camera_changes=sum(a['camera']!=b['camera'] or a['region']!=b['region'] for a,b in zip(plans,plans[1:])),setup_seconds=setup,planning_seconds=planning,render_seconds=rendering)
-    for k in ('closed_routed','closed_required','baseline_length_m','length_m','baseline_repeated_m','repeated_m'): summary[k]=sum(m[k] for m in rows)
+    for k in ('closed_routed','closed_required','baseline_length_m','length_m','baseline_repeated_m','repeated_m','repaired_contours'): summary[k]=sum(m[k] for m in rows)
     (args.output/'metrics.json').write_text(json.dumps(summary,indent=2),encoding='utf8'); print(summary,flush=True)
 
 
