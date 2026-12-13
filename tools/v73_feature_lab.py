@@ -201,6 +201,7 @@ def run_scene(args, cap, total, start, directory, regions, factory, cart):
                 display_previous=selected
                 r,c=selected
                 name,roads=regions[r]
+                ok=all(gate(frame_results[i]["main"][0]) for i in range(lo,hi))
                 plans.append(dict(start_frame=lo,end_frame=hi,region=name,camera=c,
                                   primary_quality_passed=bool(ok),candidates=candidates))
                 print(f"[BLOCK] {start:g}s {lo}-{hi} {version} camera={c}",flush=True)
@@ -292,7 +293,7 @@ def run_scene(args, cap, total, start, directory, regions, factory, cart):
         if k.startswith("v73_"):
             summary[k]=sum(r[k] for r in rows)
         elif k.startswith("v72_"):
-            summary[k]=average(rows,k) if "_f1_" in k else sum(r[k] for r in rows)
+            summary[k]=average(rows,k) if ("_f1_" in k or k in ("v72_primary_coverage","v72_primary_precision","v72_primary_fine_f1")) else sum(r[k] for r in rows)
     (directory/"metrics.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print(f"[SCENE] {start:g}s | F1@4px {summary['source_all_f1_4px']} | "
           f"particles {summary['particle_matched']} new + {summary['particle_shared']} shared / {summary['particle_targets']} | "
