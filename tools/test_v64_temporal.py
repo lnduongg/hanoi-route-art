@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
-from v6_shape_lab import search
+from v6_shape_lab import search, sample
 from v62_video import measure, passes
 from v64_temporal import (corridor_matrix, local_search, RouteMemo, Trace,
                           close_shape, stable_traces, summarize_traces, StablePlanner)
@@ -26,7 +26,7 @@ def fixture():
 
 
 def trace(roads,chain,y,age=0,closed=False):
-    target=np.array([[0.,y],[5.,y],[10.,y]])
+    target=sample(np.array([[0.,y],[5.,y],[10.,y]]),3.)
     s=measure(roads,[chain],target,5.)
     return Trace(target,closed,[chain],s,s,True,target,age)
 
