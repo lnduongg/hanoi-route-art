@@ -323,6 +323,9 @@ class MotionPlanner(StablePlanner):
                             if candidate is not None:
                                 chosen,selected,whole=candidate,alt,count
                 m,paths,keys=chosen
+                # Opt-in downstream quality pass; V6.5/V6.6 do not retain these.
+                if hasattr(self,'selected_records'):
+                    self.selected_records[key]=selected
                 self.final[key]=(dict(m,temporal_reused_contours=whole,
                                       temporal_reused_fragments=fragments,**diagnostics),paths,keys)
                 self.state.update(camera=cam,index=i,traces=selected,
