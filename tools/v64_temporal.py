@@ -105,7 +105,7 @@ class RouteMemo:
     """Bounded exact cache shared between coarse and refined passes and blocks."""
     def __init__(self, capacity=2048):
         self.capacity=capacity; self.cache=OrderedDict()
-        self.hits=0; self.misses=0; self.seconds=0.
+        self.hits=0; self.misses=0; self.seconds=0.; self.cached_nodes=0
     def __call__(self,roads,p,closed,tol):
         if not self.capacity:
             self.misses+=1; t=perf_counter()
@@ -118,12 +118,17 @@ class RouteMemo:
             cached=self.cache[key]
             return list(cached) if cached is not None else None
         self.misses+=1; t=perf_counter()
+        if self.misses%100==0:
+            print('[ROUTE]',self.misses,'solves;',self.hits,'cache hits;',f'{self.seconds:.1f}s routing',flush=True)
         try: value=route(roads,p,closed,tol)
         finally: self.seconds+=perf_counter()-t
         # Bound memory for unusually long walks as well as entry count.
         if value is None or len(value)<=4000:
             self.cache[key]=tuple(value) if value is not None else None
-            if len(self.cache)>self.capacity: self.cache.popitem(last=False)
+            self.cached_nodes+=len(value) if value is not None else 0
+            while len(self.cache)>self.capacity or self.cached_nodes>500000:
+                _,old=self.cache.popitem(last=False)
+                self.cached_nodes-=len(old) if old is not None else 0
         return value
 
 
@@ -178,7 +183,7 @@ class Trace:
     age: int
 
 
-def baseline(roads,cs,camera,clean=True,repair=True,route_fn=None):
+def baseline(roads,cs,camera,clean=True,repair=True,route_fn=route):
     tol=max(camera[2]*.012,12.); hits=total=good=drawn=fine_hit=fine_good=0
     length=repeat=base_length=base_repeat=0.; routed=closed_ok=repaired=0; paths=[]; keys=set()
     for p,closed in cs:
@@ -206,7 +211,7 @@ def baseline(roads,cs,camera,clean=True,repair=True,route_fn=None):
                 baseline_length_m=base_length,baseline_repeated_m=base_repeat,repaired_contours=repaired),paths,keys
 
 
-def evaluate(roads,cs,camera,repair=True,route_fn=None,records=None):
+def evaluate(roads,cs,camera,repair=True,route_fn=route,records=None):
     tol=max(camera[2]*.012,12.); hits=total=good=drawn=fine_hit=fine_good=0
     length=repeat=base_length=base_repeat=0.; full=partial=closed_ok=repaired=0; paths=[]; keys=set()
     for p,closed in cs:
@@ -222,7 +227,7 @@ def evaluate(roads,cs,camera,repair=True,route_fn=None,records=None):
         cov,prec,value=shape_quality(s,tol); is_full=bool(chain)
         if repair and (not chain or cov<.78 or prec<.65):
             # First try a continuous open walk around the shape, even if closure failed.
-            alternate=route_fn(roads,q,False,tol) if closed else route(roads,q[::-1],False,tol)
+            alternate=route_fn(roads,q,False,tol) if closed else route_fn(roads,q[::-1],False,tol)
             if alternate:
                 alt=measure(roads,[alternate],target,tol); ac,ap,av=shape_quality(alt,tol)
                 if ap>=.72 and av>value+.015:
