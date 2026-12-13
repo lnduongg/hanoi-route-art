@@ -292,6 +292,8 @@ class QualityPlanner(motion.MotionPlanner):
                             adaptive_accepted+=int(mode=='adaptive')
                             completed+=int(alt.full and not t.full)
                             break
+                if hasattr(self, 'v73_traces'):
+                    self.v73_traces[key]=selected
                 m,paths,keys=chosen
                 self.final[key]=(dict(m,shape_reroutes=reroutes,shape_local_searches=local_calls,
                     shape_accepted=accepted,shape_cleaned=cleaned,shape_local_accepted=local_accepted,
