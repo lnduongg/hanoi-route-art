@@ -200,3 +200,17 @@ route search and equivalent Fast dispatch; raster quality was mocked in the
 exact-reuse test. Full repository integration and Hanoi video metrics require
 local validation with real map and source files. Do not render the full video
 until the short comparison shows a visible improvement.
+
+## V6.4 — global temporal coherence
+
+The opt-in V6.4 script preserves V6.3 global camera search, road topology and
+English cartography, while using local CSR corridors, bounded exact route
+memoization and quality-guarded temporal stabilization.
+
+```powershell
+uv run python -m unittest discover -s tools -p "test_v64_temporal.py" -v
+uv run python tools/v64_temporal.py --graph data/maps/hanoi_full_walk.graphml --video data/input/bad_apple.mp4 --start 25 --duration 2 --fps 24 --output output/v64_24fps
+```
+
+See [V6.4 validation, comparison and limitations](docs/V64_TEMPORAL.md).
+V6.3 remains the accepted baseline until the aligned real-data run is verified.
