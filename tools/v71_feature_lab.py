@@ -1,6 +1,7 @@
 """V7.1 feature-aware road routing experiment; use the V6.7 planner for silhouettes."""
 import argparse
 import csv
+import hashlib
 import json
 import math
 from itertools import islice
@@ -262,6 +263,14 @@ def run_scene(args, cap, total, start, directory, regions, factory, cart):
     return summary
 
 
+def sha256_file(path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def main():
     ap,factories=parser()
     args=ap.parse_args()
@@ -303,6 +312,8 @@ def main():
     report=dict(complete=True,stage="real_road_feature_routing",
                 profile="legacy_v67" if args.legacy else "adaptive_v71",
                 video=str(args.video),graph=str(args.graph),fps=args.fps,duration=args.duration,
+                source_sha256=sha256_file(args.video),graph_sha256=sha256_file(args.graph),
+                camera_settings=dict(scales=args.scales_km,angles=args.angles,top=args.top,samples=args.samples,refine=args.refine,block_seconds=args.block_seconds,min_block_seconds=args.min_block_seconds),
                 max_thin=args.max_thin,max_particles=args.max_particles,stroke_budget=args.stroke_budget,
                 setup_seconds=setup,scenes=scenes)
     with (args.output/"summary.csv").open("w",newline="",encoding="utf-8") as f:
