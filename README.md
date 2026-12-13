@@ -232,4 +232,20 @@ See [V6.5 validation and limitations](docs/V65_MOTION.md).
 
 ## V6.6 — Certified high-performance routing
 
-See [V6.6 routing and benchmark instructions](docs/V66_PERFORMANCE.md). This experimental engine retains V6.5's global camera and motion quality guards while reducing directed segment search work. The real full-city video benchmark is pending.
+See [V6.6 routing and benchmark instructions](docs/V66_PERFORMANCE.md). This experimental engine retains V6.5's global camera and motion quality guards while reducing directed segment search work. The 25–27 s full-Hanoi reference benchmark passed on V6.6: unchanged V6.5 quality with 154.16 s planning (1.84x faster). This is a two-second benchmark, not a full-length render.
+
+
+## V6.7 — Advanced Shape Quality (experimental)
+
+V6.6 is the measured baseline. V6.7 adds bounded adaptive contour sampling,
+direction-aware routing, guarded loop cleanup and fixed-endpoint local
+refinement after global camera selection. No map data or dependencies change.
+
+```powershell
+uv run python -m unittest discover -s tools -p "test_v6[4567]*.py" -v
+uv run python tools/v67_quality.py --graph data/maps/hanoi_full_walk.graphml --video data/input/bad_apple.mp4 --start 25 --duration 2 --fps 24 --output output/v67_24fps
+uv run python tools/compare_v67.py --baseline output/v66_24fps --candidate output/v67_24fps
+```
+
+See [V6.7 design, limits and acceptance](docs/V67_SHAPE_QUALITY.md).
+The new quality targets still require a real-data benchmark.
