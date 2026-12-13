@@ -295,7 +295,13 @@ def refine_frame(roads,features,mask,camera,baseline,traces,gate,args,prior):
     diag["v73_guard_regressed"]=int(not fidelity_guard(original_score,score,args.guard_slack))
     diag.update(v72_all_f1_2=original_score["all_f1_2"],
                 v72_all_f1_4=original_score["all_f1_4"],
+                v72_silhouette_f1_2=original_score["silhouette_f1_2"],
                 v72_silhouette_f1_4=original_score["silhouette_f1_4"],
+                v72_blank=original_score["blank"],
+                v72_primary_routed=original_main[0]["routed"],
+                v72_primary_coverage=original_main[0]["coverage"],
+                v72_primary_precision=original_main[0]["precision"],
+                v72_primary_fine_f1=original_main[0]["fine_f1"],
                 v72_primary_complete=int(original_main[0]["contours"]>0 and
                     original_main[0]["contours"]==original_main[0]["routed"]),
                 v72_closed_routed=original_main[0]["closed_routed"],
