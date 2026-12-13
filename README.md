@@ -214,3 +214,17 @@ uv run python tools/v64_temporal.py --graph data/maps/hanoi_full_walk.graphml --
 
 See [V6.4 validation, comparison and limitations](docs/V64_TEMPORAL.md).
 V6.3 remains the accepted baseline until the aligned real-data run is verified.
+
+## V6.5 — motion-aware routing (experimental)
+
+V6.4 remains the measured baseline. V6.5 adds exact segment-level search
+memoization and quality-guarded reuse of real-road fragments between
+consecutive frames. The existing camera search and English map UI are retained.
+
+```powershell
+uv run python -m unittest discover -s tools -p "test_v6[45]*.py" -v
+uv run python tools/v65_motion.py --graph data/maps/hanoi_full_walk.graphml --video data/input/bad_apple.mp4 --start 25 --duration 2 --fps 24 --output output/v65_24fps
+uv run python tools/compare_v65.py --baseline output/v64_24fps --candidate output/v65_24fps
+```
+
+See [V6.5 validation and limitations](docs/V65_MOTION.md).
