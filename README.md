@@ -265,3 +265,19 @@ uv run python tools/v69_benchmark.py --graph data/maps/hanoi_full_walk.graphml -
 
 The first benchmark runs both engines; measured profile selection is not a
 single-pass speedup. Full-length production rendering is not yet validated.
+
+
+## V7.0 — Adaptive Contour Extraction (source feature lab)
+
+V6.7 remains the routing baseline. The new standalone lab preserves small
+particles and independent thin features and evaluates both extractors against
+a shared unfiltered source boundary. No map, new dependency or production
+routing changes. See [V7.0 design and verified results](docs/V70_ADAPTIVE_EXTRACTION.md).
+
+```powershell
+uv run python -m unittest discover -s tools -p "test_v70_features.py" -v
+uv run python tools/v70_feature_lab.py --video data/input/bad_apple.mp4 --starts 5 25 60 120 180 --duration 2 --fps 24 --output output/v70_features
+```
+
+The comparisons show image-space targets, not actual road paths. Feature-aware
+routing is the next milestone.
