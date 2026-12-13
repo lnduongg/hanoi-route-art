@@ -345,6 +345,7 @@ def main(argv=None):
     results = []
     # No aggregate PASS is published until every requested scene has been evaluated.
     atomic_json(args.output / "report.json", dict(complete=False, requested=starts, scenes=[]))
+    (args.output / "summary.csv").unlink(missing_ok=True)
     for index, start in enumerate(starts):
         key = hashlib.sha256(repr((start, count, args.fps)).encode()).hexdigest()[:10]
         directory = args.output / ("scene_" + key)
