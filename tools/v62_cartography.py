@@ -88,7 +88,7 @@ class Cartography:
             if place(name,center,11,rotation): names.add(name)
         bg=cv2.cvtColor(np.asarray(img),cv2.COLOR_RGB2BGR); self.last=((r,c),bg,pix); return bg,pix
     def locator(self,name,used):
-        key=(name,tuple(used))
+        active=set(name) if isinstance(name,(tuple,list)) else {name}; key=(tuple(sorted(active)),tuple(used))
         if key in self.locators: return self.locators[key]
         img=Image.new('RGB',(280,158),PAPER); d=ImageDraw.Draw(img)
         bounds=np.asarray([g.bounds for _,g in self.districts]); lo=bounds[:,:2].min(0); hi=bounds[:,2:].max(0); center=(lo+hi)/2
@@ -96,7 +96,7 @@ class Cartography:
         def pix(coords): return [tuple(p) for p in (np.asarray(coords)-center)*[scale,-scale]+[140,79]]
         for n,g in self.districts:
             for p in polygon_parts(g):
-                d.polygon(pix(p.exterior.coords),fill='#466886' if n==name else '#344751' if n in used else '#252d35',outline=ACCENT if n==name else '#66717a')
+                d.polygon(pix(p.exterior.coords),fill='#466886' if n in active else '#344751' if n in used else '#252d35',outline=ACCENT if n in active else '#66717a')
                 for ring in p.interiors: d.polygon(pix(ring.coords),fill=PAPER)
         if len(self.locators)>32: self.locators.clear()
         self.locators[key]=img; return img
@@ -105,15 +105,17 @@ class Cartography:
         for p in paths: cv2.polylines(art,[pix(p)],False,(249,181,112),2,cv2.LINE_AA)
         img=Image.new('RGB',(1280,720),PAPER); img.paste(Image.fromarray(cv2.cvtColor(art,cv2.COLOR_BGR2RGB)),(0,0)); d=ImageDraw.Draw(img)
         def text(x,y,s,size=13,color=MUTED,bold=False): d.text((x,y),str(s),font=font(size,bold),fill=color)
-        d.line((960,0,960,720),fill=RULE); text(979,24,'Hanoi Route Art',20,INK,True); text(979,53,'Bad Apple!! / V6.2',13); d.line((980,81,1258,81),fill=RULE)
-        text(979,99,'Current area',12); text(979,120,name,20,INK,True)
+        d.line((960,0,960,720),fill=RULE); text(979,24,'Hanoi Route Art',20,INK,True); text(979,53,'Bad Apple!! / '+getattr(self,'version','V6.2'),13); d.line((980,81,1258,81),fill=RULE)
+        active=m.get('current_areas',[]); area_name=active[0] if active else name
+        if len(active)>1: area_name+=f' +{len(active)-1}'
+        text(979,99,'Current areas' if len(active)>1 else 'Current area',12); text(979,120,area_name,20,INK,True)
         text(979,153,'Historical district / 2020' if name in {n for n,_ in self.districts} else 'Cross-district road network' if self.districts else 'Road network view',12)
         text(979,186,'Traced road length',12); text(979,205,f"{m['length_m']/1000:.2f} km",24,INK,True)
         y=259
         if self.districts:
-            text(979,y,'District locator',12); img.paste(self.locator(name,used),(979,y+20)); y+=190
+            text(979,y,'District locator',12); img.paste(self.locator(tuple(active) if active else name,used),(979,y+20)); y+=190
         text(979,y,'Areas used',12)
-        for i,n in enumerate(used[-5:]): text(979,y+22+i*22,n,14,ACCENT if n==name else MUTED)
+        for i,n in enumerate(used[-5:]): text(979,y+22+i*22,n,14,ACCENT if n in (active or [name]) else MUTED)
         d.line((980,628,1258,628),fill=RULE)
         if self.districts:
             text(979,641,'Boundaries: geoBoundaries / OCHA ROAP',10); text(979,658,'Government of Viet Nam (2020)',10); text(979,675,'CC BY 3.0 IGO / geoboundaries.org',10)

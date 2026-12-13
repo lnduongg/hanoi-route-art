@@ -127,6 +127,7 @@ class Planner:
             r,c=cam; roads=self.regions[r][1]
             cache[key]=(baseline(roads,self.frames[i],c,False)[0],[],set()) if fast else evaluate(roads,self.frames[i],c,self.repair)
         return cache[key]
+    def search_cameras(self,roads,pool,top): return screen(roads,pool,top)
     def plan(self,a,b,previous=None,hints=()):
         ids=list(range(a,b)); probes=sorted(set(np.rint(np.linspace(a,b-1,min(self.samples,b-a))).astype(int).tolist()))
         def quality(cam,indices,fast=False): return rank([self.get(cam,i,fast)[0] for i in indices],self.gate)
@@ -143,7 +144,7 @@ class Planner:
                 roads=self.regions[0][1]; candidates=[(0,(*map(float,(roads.lo+roads.hi)/2),float(min(roads.hi-roads.lo)*.7),0.))]
             return [(a,b,candidates[0],True,0)]
         for r,(_,roads) in enumerate(self.regions):
-            candidates.extend((r,tuple(c)) for c in screen(roads,pool,self.top))
+            candidates.extend((r,tuple(c)) for c in self.search_cameras(roads,pool,self.top))
         candidates=list(dict.fromkeys(candidates))
         if not candidates: raise RuntimeError('No camera candidates')
         # Screen every region, but run the expensive topology check on a bounded shortlist.
@@ -172,7 +173,7 @@ class Planner:
         return [(a,b,cam,False,len(candidates))]
 
 
-def main():
+def main(*,graph_name="Central Hanoi",default_output="output/v62",cartography_factory=None,configure=None,version="V6.2"):
     from v62_cartography import Cartography
     ap=argparse.ArgumentParser(description=__doc__); src=ap.add_mutually_exclusive_group(required=True)
     src.add_argument('--graph',type=Path); src.add_argument('--region',action='append',metavar='NAME=GRAPHML')
@@ -181,13 +182,14 @@ def main():
     ap.add_argument('--top',type=int,default=5); ap.add_argument('--samples',type=int,default=7); ap.add_argument('--refine',type=int,default=3)
     ap.add_argument('--min-coverage',type=float,default=.85); ap.add_argument('--min-precision',type=float,default=.75); ap.add_argument('--min-fine',type=float,default=.40)
     ap.add_argument('--require-quality',action='store_true',help='Exit nonzero if any nonblank frame fails the gate'); ap.add_argument('--no-repair',action='store_true'); ap.add_argument('--boundaries',type=Path); ap.add_argument('--context-graph',type=Path)
-    ap.add_argument('--output',type=Path,default=Path('output/v62')); args=ap.parse_args()
+    ap.add_argument('--output',type=Path,default=Path(default_output)); factories=configure(ap) if configure else None; args=ap.parse_args()
+    roads_factory,planner_factory=factories(args) if factories else (Roads,Planner)
     if args.start<0 or min(args.duration,args.fps,args.block_seconds,args.min_block_seconds)<=0 or args.min_block_seconds>args.block_seconds or min(args.top,args.samples,args.refine)<1 or not all(0<=x<=1 for x in (args.min_coverage,args.min_precision,args.min_fine)): ap.error('Invalid preview settings')
-    specs=[('Central Hanoi',args.graph)] if args.graph else [(n,Path(p)) for n,p in (s.split('=',1) for s in args.region)]
+    specs=[(graph_name,args.graph)] if args.graph else [(n,Path(p)) for n,p in (s.split('=',1) for s in args.region)]
     if len(set(n for n,_ in specs))!=len(specs): ap.error('Duplicate region name')
     args.output.mkdir(parents=True,exist_ok=True); t=perf_counter(); regions=[]
-    for n,p in specs: print('[MAP]',n,flush=True); regions.append((n,Roads(p)))
-    cart=Cartography(specs,regions,args.boundaries,args.context_graph); setup=perf_counter()-t
+    for n,p in specs: print('[MAP]',n,flush=True); regions.append((n,roads_factory(p)))
+    cart=(cartography_factory or Cartography)(specs,regions,args.boundaries,args.context_graph); cart.version=version; setup=perf_counter()-t
     cap=cv2.VideoCapture(str(args.video)); source_fps=cap.get(cv2.CAP_PROP_FPS)
     total=cap.get(cv2.CAP_PROP_FRAME_COUNT)/source_fps if source_fps>0 else 0
     if source_fps<=0 or args.start+args.duration>total+1e-5: cap.release(); raise ValueError('Unreadable video or interval exceeds source')
@@ -204,7 +206,7 @@ def main():
                 cap.set(cv2.CAP_PROP_POS_FRAMES,round((args.start+i/args.fps)*source_fps)); ok,f=cap.read()
                 if not ok: raise RuntimeError(f'Cannot decode frame {i}')
                 frames[i]=contours(f)
-            planner=Planner(regions,frames,gate,args.top,args.samples,args.refine,minimum,not args.no_repair)
+            planner=planner_factory(regions,frames,gate,args.top,args.samples,args.refine,minimum,not args.no_repair)
             blocks=planner.plan(a,b,previous); planning+=perf_counter()-t; t=perf_counter()
             for lo,hi,selected,ok,n in blocks:
                 r,c=selected; name,roads=regions[r]
