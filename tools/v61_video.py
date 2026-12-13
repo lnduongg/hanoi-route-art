@@ -99,7 +99,7 @@ def background(roads,c):
     return bg,pix
 
 
-def compose(bg,pix,paths,name,used,sec,total,m):
+def compose(bg,pix,paths,name,used,sec,total,m,legacy=False):
     art=bg.copy()
     for p in paths: cv2.polylines(art,[pix(p)],False,(255,179,91),2,cv2.LINE_AA)
     img=np.full((720,1280,3),(30,26,22),np.uint8); img[:,:960]=art
@@ -108,6 +108,10 @@ def compose(bg,pix,paths,name,used,sec,total,m):
     cv2.line(img,(980,86),(1258,86),(69,65,59),1); label('CURRENT AREA',980,118,.42); label(name,980,153,.69,(255,179,91),2)
     label(f"{m['length_m']/1000:.2f} km",980,211,.85,(240,242,243),2); label('Traced road length',980,235,.44); label('AREAS USED',980,296,.42)
     for j,n in enumerate(used[-12:]): label(n,980,324+24*j,.5,(255,179,91) if n==name else (181,184,186))
+    if legacy:
+        label('Historical districts / 2020',980,638,.38)
+        label('geoBoundaries / OCHA ROAP',980,655,.37)
+        label('Government of Viet Nam / CC BY 3.0 IGO',980,669,.29)
     label('OpenStreetMap contributors',980,684,.40); label(f'{int(sec)//60:02}:{sec%60:05.2f}',20,694,.47,(225,225,225))
     cv2.rectangle(img,(20,705),(940,707),(62,52,43),-1); cv2.rectangle(img,(20,705),(20+int(920*min(sec/total,1)),707),(255,179,91),-1)
     return img
@@ -118,6 +122,7 @@ def main():
     src.add_argument('--graph',type=Path); src.add_argument('--region',action='append',metavar='NAME=GRAPHML')
     ap.add_argument('--video',type=Path,required=True); ap.add_argument('--start',type=float,default=25); ap.add_argument('--duration',type=float,default=2)
     ap.add_argument('--fps',type=float,default=24); ap.add_argument('--block-seconds',type=float,default=3); ap.add_argument('--top',type=int,default=3)
+    ap.add_argument('--legacy-districts',action='store_true',help='Display historical boundary attribution')
     ap.add_argument('--switch-margin',type=float,default=.045); ap.add_argument('--output',type=Path,default=Path('output/v61')); args=ap.parse_args()
     if args.start<0 or min(args.duration,args.fps,args.block_seconds)<=0 or args.top<1: ap.error('Invalid preview settings')
     specs=[('Central Hanoi',args.graph)] if args.graph else [(n,Path(p)) for n,p in (s.split('=',1) for s in args.region)]
@@ -151,7 +156,7 @@ def main():
                 m,paths,keys=evaluate(roads,read(i),c); sec=args.start+i/args.fps
                 retention=None if not previous_keys or not keys else len(keys&previous_keys)/len(keys|previous_keys)
                 previous_keys=keys; m.update(frame=i,timestamp=sec,region=name,edge_jaccard=retention); rows.append(m)
-                img=compose(bg,pix,paths,name,used,sec,total,m); writer.write(img)
+                img=compose(bg,pix,paths,name,used,sec,total,m,args.legacy_districts); writer.write(img)
                 if i in (0,count//2,count-1): cv2.imwrite(str(args.output/f'frame_{i:04}.png'),img)
                 if i%max(1,int(args.fps))==0: print('[FRAME]',i,count,round(m['coverage'],3),flush=True)
             rendering+=perf_counter()-t
