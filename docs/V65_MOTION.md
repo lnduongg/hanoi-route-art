@@ -66,3 +66,19 @@ because setup may depend on existing caches.
 The English cartography, camera search, hard camera cuts, boundaries and
 district locator remain unchanged. Cinematic camera transitions and UI
 refinement are deferred until shape/motion quality has been accepted.
+
+## Synthetic validation
+
+An isolated local harness, using the V6.5 core with the V6.4 measurement
+helpers and mocked camera planning, passed 10 checks covering directed
+search, exact memoization, memory bounds, closure, ambiguous matches,
+off-target detours, and chronological stabilization. This is not the
+full repository test suite; run the committed tests after checkout.
+
+A 51 x 51 bidirectional synthetic grid with 20 distinct L-shaped contours
+sharing one straight segment (whole-contour memo disabled) produced identical
+road walks with or without segment memoization. Local search calls fell from
+450 to 141, with 309 exact segment hits. Measured wall time in this small
+harness was 0.3522 s versus 0.1991 s. This is a deliberately favorable shared
+segment fixture, not a prediction of real Bad Apple!! rendering performance.
+Full Hanoi end-to-end acceptance is pending.
