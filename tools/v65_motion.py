@@ -189,7 +189,7 @@ def fragment_options(roads,a,b,tol,prior_keys,max_options=12):
     tree=cKDTree(a.target)
     options=[]
     for (i,k),(j,l) in zip(pairs,pairs[1:]):
-        if i>=j or k>=l or l-k<2:
+        if i>=j or k>=l or l-k<2 or (i==0 and j==len(fresh)-1):
             continue
         newpart=fresh[i:j+1]; oldpart=old[k:l+1]
         if newpart==oldpart:
