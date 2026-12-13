@@ -354,7 +354,7 @@ class StablePlanner(GlobalPlanner):
                         candidate=summarize_traces(roads,alt,fresh[0],tol)
                         m,p,k=candidate; base=fresh[0]; prior=self.state['keys']
                         def jaccard(x): return len(x&prior)/max(len(x|prior),1)
-                        if (self.gate(m) and all(m[name]+eps+1e-9>=base[name] for name,eps in
+                        if (self.gate(base) and self.gate(m) and all(m[name]+eps+1e-9>=base[name] for name,eps in
                             [('coverage',.005),('precision',.005),('fine_f1',.01)]) and
                             jaccard(k)>jaccard(fresh[2])+1e-9):
                             chosen=candidate; records=alt; reused=count
