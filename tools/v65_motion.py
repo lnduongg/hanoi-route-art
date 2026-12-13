@@ -232,7 +232,7 @@ def acceptable_trace(a,stats,tol):
             and stats[3]<=a.stats[3]+tol*.25+1e-9)
 
 
-def motion_traces(roads,current,previous_fresh,tol,prior_keys):
+def motion_traces(roads,current,previous_fresh,tol,prior_keys,diagnostics=None):
     """Try previous fresh fragments, then validate the complete current contour.
 
     Only the immediately preceding *fresh* solution is eligible. This avoids
@@ -240,9 +240,14 @@ def motion_traces(roads,current,previous_fresh,tol,prior_keys):
     skipped. Partial/unmatched contours remain fresh.
     """
     result=list(current); reused=0
-    for i,j in source_matches(current,previous_fresh,tol):
+    pairs=source_matches(current,previous_fresh,tol)
+    if diagnostics is not None:
+        diagnostics['motion_matched_contours']=len(pairs)
+    for i,j in pairs:
         a,b=current[i],previous_fresh[j]
         fresh,options=fragment_options(roads,a,b,tol,prior_keys)
+        if diagnostics is not None:
+            diagnostics['motion_candidate_fragments']+=len(options)
         if not options:
             continue
         # First try all locally acceptable fragments, then a bounded set of
@@ -297,13 +302,18 @@ class MotionPlanner(StablePlanner):
             for i in range(lo,hi):
                 key=(cam,i); fresh=self.get(cam,i); records=self.records[key]
                 selected=records; chosen=fresh; whole=fragments=0
+                diagnostics=dict(motion_matched_contours=0,motion_candidate_fragments=0,
+                                 motion_local_accepted_fragments=0,motion_frame_rejected=0)
                 if self.temporal and self.state.get('camera')==cam and self.state.get('index')==i-1:
                     prior=self.state['keys']
-                    alt,count=motion_traces(roads,records,self.state['fresh_traces'],tol,prior)
+                    alt,count=motion_traces(roads,records,self.state['fresh_traces'],tol,prior,diagnostics)
+                    diagnostics['motion_local_accepted_fragments']=count
                     if count:
                         candidate=frame_candidate(self,roads,alt,fresh,tol,prior)
                         if candidate is not None:
                             chosen,selected,fragments=candidate,alt,count
+                        else:
+                            diagnostics['motion_frame_rejected']=1
                     # Keep V6.4 whole-contour stabilization as a fallback.
                     if not fragments:
                         alt,count=stable_traces(roads,records,self.state['traces'],tol)
@@ -313,7 +323,7 @@ class MotionPlanner(StablePlanner):
                                 chosen,selected,whole=candidate,alt,count
                 m,paths,keys=chosen
                 self.final[key]=(dict(m,temporal_reused_contours=whole,
-                                      temporal_reused_fragments=fragments),paths,keys)
+                                      temporal_reused_fragments=fragments,**diagnostics),paths,keys)
                 self.state.update(camera=cam,index=i,traces=selected,
                                   fresh_traces=records,keys=keys)
             print('[V65]',lo,hi,'route calls',self.memo.misses,
@@ -352,6 +362,9 @@ def report():
              temporal_reused_fragments=sum(int(r['temporal_reused_fragments']) for r in rows),
              temporal_fragment_frames=sum(int(r['temporal_reused_fragments'])>0 for r in rows),
              edge_jaccard_mean=float(np.mean(j)) if j else None)
+    for k in ('motion_matched_contours','motion_candidate_fragments',
+              'motion_local_accepted_fragments','motion_frame_rejected'):
+        m[k]=sum(int(r[k]) for r in rows)
     path.write_text(json.dumps(m,indent=2),encoding='utf8')
     print('[V65]',m,flush=True)
 
