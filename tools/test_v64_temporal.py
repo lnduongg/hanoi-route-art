@@ -112,4 +112,16 @@ class V64Tests(unittest.TestCase):
         self.assertEqual(state['index'],1)
 
 
+    def test_camera_change_resets_state(self):
+        r=fixture(); c=(0,(0.,0.,400.,0.)); d=(0,(1.,0.,400.,0.)); state={}
+        planner=StablePlanner([('Full Hanoi',r)],{0:[],1:[]},passes,scales=[400.],angles=[0.],
+                              memo=RouteMemo(),state=state)
+        for i,(cam,t) in enumerate(((c,trace(r,[0,1,2],.5)),(d,trace(r,[3,4,5],.5)))):
+            planner.records[(cam,i)]=[t]
+            planner.cache[(cam,i)]=summarize_traces(r,[t],dict(contours=1,routed=1),5.)
+        with patch('v63_global.Planner.plan',return_value=[(0,1,c,True,0),(1,2,d,True,0)]):
+            planner.plan(0,2)
+        self.assertEqual(planner.get(d,1)[0]['temporal_reused_contours'],0)
+
+
 if __name__=='__main__': unittest.main()
