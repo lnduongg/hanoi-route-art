@@ -68,3 +68,33 @@ retention, rejection of artificial edges, partial recovery, and synthetic
 district cartography. The actual twelve-district adapter is not yet validated
 end-to-end here because the district boundary dataset and OSMnx are absent.
 Full-video quality, speed, and path-level temporal consistency remain open.
+
+## Measured saved urban graph smoke test
+
+Source interval 25–27 s, 48 frames, 24 FPS, five camera candidates,
+seven probes and two refined candidates, using the existing
+hanoi_urban_walk_5000.graphml. The selected camera was unchanged from the
+previous successful V6.1 urban test.
+
+| Metric | V6.1 urban | V6.2 urban |
+|---|---:|---:|
+| Coverage | 97.72% | 97.66% |
+| Precision | 86.27% | 86.46% |
+| Fine F1 | 0.6878 | 0.6890 |
+| Fully routed frames | 48/48 | 46/48 |
+| Closed contours | 48/48 | 48/48 |
+| Missing nonblank frames | 0 | 0 |
+| Frames below V6.2 gate | 0 | 0 |
+| Camera changes | 0 | 0 |
+| Total setup + planning + render | 69.29 s | 98.07 s |
+
+Two contours were replaced by partial walks with a better local shape
+score; this reduced the number of fully routed frames, so the result is
+not an unqualified improvement. Coverage floor was 94.97%, precision
+floor 78.65%. All 48 frames passed the configured gate. The rendered
+preview was inspected, including 25 s and 26 s. No boundary dataset was
+supplied to this direct graph run; the locator and outlines are therefore
+not present in this preview. V6.2 is slower in this comparison, because
+the planning stage verifies candidate routes on every frame and performs
+recovery. This test is not a twelve-district benchmark or a full-video
+quality guarantee.
