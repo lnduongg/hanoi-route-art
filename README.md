@@ -249,3 +249,19 @@ uv run python tools/compare_v67.py --baseline output/v66_24fps --candidate outpu
 
 See [V6.7 design, limits and acceptance](docs/V67_SHAPE_QUALITY.md).
 The new quality targets still require a real-data benchmark.
+
+
+## V6.9 — Multi-scene benchmark and adaptive selection
+
+The standalone runner compares the existing V6.6 and V6.7 engines on aligned
+source windows, saves validated resumable checkpoints and creates a diagnostic
+Source / V6.6 / V6.7 preview. V6.7 remains the quality baseline. See
+[V6.9 instructions and limitations](docs/V69_BENCHMARK.md).
+
+```powershell
+uv run python -m unittest discover -s tools -p "test_v69_benchmark.py" -v
+uv run python tools/v69_benchmark.py --graph data/maps/hanoi_full_walk.graphml --video data/input/bad_apple.mp4 --starts 5 60 --duration 2 --fps 24 --output output/v69_benchmark
+```
+
+The first benchmark runs both engines; measured profile selection is not a
+single-pass speedup. Full-length production rendering is not yet validated.
