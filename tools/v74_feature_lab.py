@@ -46,7 +46,7 @@ def parser():
     ap.add_argument("--max-thin", type=int, default=48)
     ap.add_argument("--max-particles", type=int, default=256)
     ap.add_argument("--stroke-budget", type=int, default=600)
-    ap.add_argument("--camera-trials", type=int, default=0, help="V7.3 fixes the same-run V7.2 camera (must be 0)")
+    ap.add_argument("--camera-trials", type=int, default=0, help="Keep the independent V7.3 camera fixed (must be 0)")
     ap.add_argument("--geometry-contours", type=int, default=1, help="Maximum primary contour trials per frame")
     ap.add_argument("--geometry-budget", type=int, default=8000, help="Total node expansions per primary trial")
     ap.add_argument("--geometry-thin", type=int, default=8, help="Maximum missing thin features tried per frame")
@@ -292,8 +292,8 @@ def run_scene(args, cap, total, start, directory, regions, factory, cart):
     (directory/"plan.json").write_text(json.dumps(plans,indent=2),encoding="utf-8")
     summary=dict(start=start,frames=n,directory=directory.name,extraction_seconds=extraction,
                  planning_seconds=planning,detail_seconds=detail_time,render_seconds=rendering,
-                 camera_trial_seconds=camera_time,camera_trials=camera_attempts,
-                 camera_accepted=camera_accepted,
+                 camera_trial_seconds=0.,camera_trials=0,camera_accepted=0,
+                 edge_camera_probe_seconds=camera_time,edge_camera_probes=camera_attempts,
                  recovery_attempts=sum(r["recovery_attempts"] for r in rows),
                  recovery_kept=sum(r["recovery_kept"] for r in rows),
                  recovery_rejected=sum(r["recovery_rejected"] for r in rows),
@@ -322,7 +322,7 @@ def run_scene(args, cap, total, start, directory, regions, factory, cart):
           f"primary kept {summary['v74_primary_kept']} | closed recovered {summary['v74_closed_kept']} | "
           f"thin recovered {summary['v74_thin_kept']} | regressed {summary['v74_guard_regressed']} | "
           f"edge candidates {summary['v74_primary_candidates']} primary + {summary['v74_thin_candidates']} thin | camera proxies {camera_attempts} | "
-          f"planning {planning:.2f}s + details {detail_time:.2f}s + camera trials {camera_time:.2f}s",flush=True)
+          f"planning {planning:.2f}s + details {detail_time:.2f}s + camera proxies {camera_time:.2f}s",flush=True)
     return summary
 
 
