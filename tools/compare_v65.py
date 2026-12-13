@@ -15,7 +15,7 @@ def read(directory):
     return m,rows
 
 
-def compare(baseline,candidate):
+def compare(baseline,candidate,baseline_label='V6.4',candidate_label='V6.5'):
     old,aa=read(baseline); new,bb=read(candidate)
     if not aa or len(aa)!=len(bb) or any(
         abs(float(a['timestamp'])-float(b['timestamp']))>1e-6 or
@@ -27,7 +27,7 @@ def compare(baseline,candidate):
              new['complete_frames']>=old['complete_frames'] and
              all(new[k] is not None and old[k] is not None and new[k]+e>=old[k]-1e-9
                  for k,e in [('coverage',.005),('precision',.005),('fine_f1',.01)]))
-    print('Metric                     V6.4          V6.5       Delta')
+    print(f'{"Metric":24} {baseline_label:>12} {candidate_label:>12} {"Delta":>11}')
     for k in ('coverage','precision','fine_f1','complete_frames','closed_routed',
               'failed_frames','missing_frames','edge_jaccard_mean','camera_changes',
               'setup_seconds','planning_seconds','render_seconds'):
@@ -38,7 +38,9 @@ def compare(baseline,candidate):
     print(f'Planning speed ratio: {speed:.2f}x (target > 1.0x; not guaranteed)')
     for k in ('route_cache_hits','route_calls','route_seconds','segment_cache_hits','segment_search_calls','segment_search_seconds',
               'temporal_reused_contours','temporal_reused_fragments','temporal_fragment_frames',
-              'motion_matched_contours','motion_candidate_fragments','motion_local_accepted_fragments','motion_frame_rejected'):
+              'motion_matched_contours','motion_candidate_fragments','motion_local_accepted_fragments','motion_frame_rejected',
+              'search_backend','corridor_factor','certified_search_calls','narrow_search_calls','full_fallback_calls',
+              'certified_sources','fallback_sources','narrow_search_seconds','full_fallback_seconds'):
         if k in new: print(f'{k}: {new[k]}')
     print('QUALITY:', 'PASS' if quality else 'REVIEW REQUIRED')
     print('MOTION:', 'FRAGMENTS REUSED' if new.get('temporal_reused_fragments',0) else 'NO FRAGMENT REUSE')

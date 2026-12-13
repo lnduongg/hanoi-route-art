@@ -22,9 +22,10 @@ class SegmentMemo:
     Paths are read-only internally. Cap both entry count and total path nodes;
     the complete-contour memo remains separate.
     """
-    def __init__(self, capacity=2048, node_budget=250000):
+    def __init__(self, capacity=2048, node_budget=250000, search_fn=None):
         self.capacity=capacity
         self.node_budget=node_budget
+        self.search_fn=search_fn
         self.cache=OrderedDict()
         self.nodes=0
         self.hits=self.misses=0
@@ -41,7 +42,7 @@ class SegmentMemo:
         self.misses+=1
         t=perf_counter()
         try:
-            result=local_search(roads,sources,targets,a,b,tol)
+            result=(self.search_fn or local_search)(roads,sources,targets,a,b,tol)
         finally:
             self.seconds+=perf_counter()-t
         size=sum(len(path) for row in result.values() for _,path in row.values())
@@ -349,7 +350,7 @@ def configure(ap):
     return factories
 
 
-def report():
+def report(version='V65'):
     directory=configure.output; memo=configure.memo
     with (directory/'frames.csv').open(encoding='utf8',newline='') as f:
         rows=list(csv.DictReader(f))
@@ -366,7 +367,7 @@ def report():
               'motion_local_accepted_fragments','motion_frame_rejected'):
         m[k]=sum(int(r[k]) for r in rows)
     path.write_text(json.dumps(m,indent=2),encoding='utf8')
-    print('[V65]',m,flush=True)
+    print(f'[{version}]',m,flush=True)
 
 
 def main():

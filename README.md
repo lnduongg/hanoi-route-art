@@ -228,3 +228,8 @@ uv run python tools/compare_v65.py --baseline output/v64_24fps --candidate outpu
 ```
 
 See [V6.5 validation and limitations](docs/V65_MOTION.md).
+
+
+## V6.6 — Certified high-performance routing
+
+See [V6.6 routing and benchmark instructions](docs/V66_PERFORMANCE.md). This experimental engine retains V6.5's global camera and motion quality guards while reducing directed segment search work. The real full-city video benchmark is pending.
