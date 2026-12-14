@@ -195,8 +195,9 @@ def candidate_records(projection,target,previous,max_radius):
     ids,segments=projection.candidates(target.guide,previous,max_radius)
     records=[]; gd=target.guide_distance.ravel()
     kd={k:d.ravel() for k,d in target.kind_distance.items()}
+    cached_footprint=getattr(projection,"edge_footprint",None)
     for edge,p in zip(ids,segments):
-        fp=line_pixels(p)
+        fp=cached_footprint(edge) if cached_footprint is not None else line_pixels(p)
         if not len(fp):
             continue
         d=gd[fp]; avg=float(d.mean()); mx=float(d.max())
