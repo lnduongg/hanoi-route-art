@@ -24,7 +24,9 @@ from v78_coherence import refine,stable_corridor_jaccard
 from v791_navigation import read_pois,read_graph_pois
 from v791_full import write_json,video_ok,abandon,stitch
 from v80_cache import Cache
-from v80_map import FinalMap,W,H
+from v80_map import FinalMap,W,H,DRAW_W
+from v802_districts import DEFAULT_BOUNDARIES
+from v802_camera import due,remember,tour_camera
 from v801_gap import bridge,quality_ok
 
 # Exact successful optimized camera plans from the V7.8 Hanoi benchmark.
@@ -70,9 +72,12 @@ def choose_camera(roads,cache,targets,features,a,b,previous,args,hashes,sec):
                  f1_4=mean([m["f1_4px"] for m in ms]),passes=passes)
         ranked.append(row); tested[c]=row
         return row
+    tour_attempt=None
     def plan(c,reason):
-        return tuple(c),dict(start_frame=a,end_frame=b,camera=list(c),probes=probes,
-                             reason=reason,candidates=ranked)
+        out=dict(start_frame=a,end_frame=b,camera=list(c),probes=probes,
+                 reason=reason,candidates=ranked)
+        if tour_attempt is not None:out["tour_attempt"]=tour_attempt
+        return tuple(c),out
     if not any(targets[i].guide.any() for i in range(a,b)):
         c=previous or (hints[0] if hints else (*map(float,(roads.lo+roads.hi)/2),scales[-1]*1000,0.))
         return plan(c,"blank")
@@ -80,6 +85,18 @@ def choose_camera(roads,cache,targets,features,a,b,previous,args,hashes,sec):
     if not any(targets[i].guide.any() for i in probes):
         nonblank=next(i for i in range(a,b) if targets[i].guide.any())
         probes=sorted(set(probes+[nonblank]))
+    # Scheduled geographic exploration, independent of the early reuse gate.
+    if previous is not None and lo<=previous[2]<=hi and due(sec,args.block_seconds,args.explore_seconds):
+        explored=tour_camera(roads,cache,targets,features,a,b,previous,args,probes)
+        if explored is not None:
+            c,detail=explored
+            if detail["reason"]=="tour_quality_pass" or evaluate(previous)["passes"]:
+                return c,detail
+            # If the old camera is poor, let the unrestricted fallback choose
+            # a better camera, but keep the tour diagnostics in the plan.
+            tour_attempt=detail
+        else:tour_attempt=None
+    else:tour_attempt=None
     if previous is not None and lo<=previous[2]<=hi and evaluate(previous)["passes"]:
         return plan(previous,"reuse")
     for c in hints:
@@ -158,6 +175,7 @@ def valid_gap_args(args):
 def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=None):
     folder.mkdir(parents=True)
     camera,seed_prev,prev,old_image,old_guide=state or (None,set(),set(),None,None)
+    if state is None:args._tour_recent=[]
     block=max(1,round(args.block_seconds*args.fps))
     rows=[];plans=[]; arrays=[]; cameras=[]
     extraction=planning=reconstruct=rendering=0.
@@ -178,7 +196,12 @@ def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=No
             chosen,plan=choose_camera(roads,cache,targets,features,a,b,camera,args,hashes,source[a][0])
             if chosen!=camera:
                 seed_prev=set();prev=set();old_image=old_guide=None
-            camera=chosen;plans.append(plan);p=cache.get(camera)
+            camera=chosen;remember(args,camera)
+            if renderer.district_context:
+                location=renderer.district_context.describe(camera,W,H,DRAW_W)
+                plan["center_district"]=location["center_district"]
+                plan["visible_districts"]=location["visible_districts"]
+            plans.append(plan);p=cache.get(camera)
             planning+=perf_counter()-t
             print(f"[V8 BLOCK] {source[a][0]:.2f}s frames {a}-{b} | {camera[2]/1000:.2f} km | {plan['reason']}",flush=True)
             for i in range(a,b):
@@ -232,6 +255,8 @@ def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=No
                 reconstruct+=perf_counter()-t;t=perf_counter()
                 mapped,names,pois=renderer.render(camera,result,sec,total);writers[0].write(mapped)
                 row["road_names_shown"]=names;row["pois_shown"]=pois
+                row["center_district"]=plan.get("center_district") or ""
+                row["visible_districts"]=" | ".join(plan.get("visible_districts",[]))
                 if not args.full:
                     view=comparison(mask,base["image"] if args.gap_bridge else raw["image"],result["image"],sec,args.gap_bridge);writers[1].write(view)
                     if i in (0,n//2,n-1):
@@ -257,7 +282,11 @@ def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=No
                  total_seconds=extraction+planning+reconstruct+rendering,
                  camera_changes=sum(a["camera"]!=b["camera"] for a,b in zip(plans,plans[1:])),
                  reused_blocks=sum(p["reason"]=="reuse" for p in plans),
-                 validated_hint_blocks=sum(p["reason"]=="validated_v78_hint" for p in plans))
+                 validated_hint_blocks=sum(p["reason"]=="validated_v78_hint" for p in plans),
+                 tour_switches=sum(p["reason"]=="tour_quality_pass" for p in plans),
+                 tour_kept=sum(p["reason"]=="tour_kept_quality" for p in plans),
+                 center_districts=list(dict.fromkeys(p["center_district"] for p in plans if p.get("center_district"))),
+                 camera_centers=[p["camera"] for p in plans])
     for k in rows[0]:
         if k.endswith(("1px","2px","4px","6px","_jaccard")) or k in ("scale_km","selected_edges","weak_components","road_names_shown","pois_shown",
              "baseline_components","baseline_display_components","display_components","baseline_thin_components","thin_components",
@@ -276,7 +305,10 @@ def settings(args,hashes,n):
                 stroke=args.stroke,graph_pois=args.graph_pois,gap_bridge=args.gap_bridge,
                 gap_pixels=args.gap_pixels,gap_corridor=args.gap_corridor,gap_max_edges=args.gap_max_edges,
                 gap_max_joins=args.gap_max_joins,gap_loss2=args.gap_loss2,gap_loss4=args.gap_loss4,
-                poi_sha256=sha256_file(args.poi_csv) if args.poi_csv else None)
+                poi_sha256=sha256_file(args.poi_csv) if args.poi_csv else None,
+                boundaries_sha256=sha256_file(args.boundaries) if args.boundaries else None,
+                explore_seconds=args.explore_seconds,move_km=args.move_km,
+                camera_loss=args.camera_loss,component_slack=args.component_slack)
 
 def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
     root=args.output.resolve();source_fps=float(cap.get(cv2.CAP_PROP_FPS))
@@ -287,6 +319,7 @@ def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
     signature=settings(args,hashes,n);signature["chunk_frames"]=step
     signature["code_sha256"]={name:sha256_file(Path(__file__).with_name(name)) for name in (
         "v80_final.py","v80_cache.py","v80_map.py","v801_gap.py","v77_direct.py","v78_coherence.py",
+        "v802_districts.py","v802_camera.py",
         "v791_full.py","v791_navigation.py","v63_global.py","v70_features.py","v71_features_routing.py")}
     stamp=hashlib.sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
     mp=root/"manifest.json"
@@ -301,7 +334,7 @@ def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
         write_json(mp,manifest)
     if manifest.get("complete") and video_ok(root/"bad_apple_hanoi.mp4",n,args.fps):
         print("[DONE] Final video already exists",flush=True);return
-    state=None;scenes=[];parts=[]
+    state=None;scenes=[];parts=[];args._tour_recent=[]
     for j,k in enumerate(range(0,n,step),1):
         count=min(step,n-k);folder=root/f"chunk_{j:04d}";stage=root/f"chunk_{j:04d}.partial"
         if folder.exists():
@@ -310,6 +343,7 @@ def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
                 or saved["summary"]["frames"]!=count or not video_ok(folder/"preview.mp4",count,args.fps)):
                 raise ValueError(f"Invalid checkpoint {folder}")
             summary=saved["summary"];state=load_state(folder/"state.npz",roads)
+            for block in json.loads((folder/"plan.json").read_text(encoding="utf-8")):remember(args,block["camera"])
             print(f"[RESUME] chunk {j} | {k+count}/{n}",flush=True)
         else:
             if stage.exists():abandon(stage)
@@ -324,6 +358,9 @@ def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
                 processing_seconds=sum(s["total_seconds"] for s in scenes),chunks=scenes,
                 output=final.name,audio=audio,guard_regressed=sum(s["guard_regressed"] for s in scenes),
                 below_quality=sum(s["below_quality"] for s in scenes),
+                tour_switches=sum(s["tour_switches"] for s in scenes),
+                tour_kept=sum(s["tour_kept"] for s in scenes),
+                center_districts=list(dict.fromkeys(d for s in scenes for d in s["center_districts"])),
                 blank_with_boundary=sum(s["blank_with_boundary"] for s in scenes),
                 mode="disconnected_real_road_subedges")
     write_json(root/"report.json",report)
@@ -347,8 +384,19 @@ def main():
     p.add_argument("--graph-pois",action="store_true");p.add_argument("--index-cache",type=Path,default=Path("cache/v63_index"))
     p.add_argument("--full",action="store_true");p.add_argument("--resume",action="store_true")
     p.add_argument("--chunk-seconds",type=float,default=8.);p.add_argument("--output",type=Path,default=Path("output/v80_preview"))
+    p.add_argument("--boundaries",type=Path,default=DEFAULT_BOUNDARIES if DEFAULT_BOUNDARIES.is_file() else None)
+    p.add_argument("--explore-seconds",type=float,default=8.,help="Periodic search for a geographically different view; 0 disables")
+    p.add_argument("--move-km",type=float,default=7.)
+    p.add_argument("--camera-loss",type=float,default=.02)
+    p.add_argument("--component-slack",type=float,default=.25)
     add_gap_args(p)
     args=p.parse_args()
+    if (not math.isfinite(args.explore_seconds) or args.explore_seconds<0
+        or not math.isfinite(args.move_km) or not 1<=args.move_km<=35
+        or not 0<=args.camera_loss<=.04 or not 0<=args.component_slack<=1):
+        p.error("Invalid geographic exploration settings")
+    if args.boundaries is not None and not args.boundaries.is_file():p.error("Boundary GeoJSON not found")
+    if args.boundaries is None:print("[WARN] Historical district GeoJSON missing; pass --boundaries to enable district map",flush=True)
     if (not valid_gap_args(args) or args.fps<=0 or not all(math.isfinite(v) and v>0 for v in (args.duration,args.block_seconds,args.chunk_seconds))
         or round(args.duration*args.fps)<1 or args.chunk_seconds<args.block_seconds
         or len(set(args.starts))!=len(args.starts) or any(not math.isfinite(s) or s<0 for s in args.starts)
@@ -372,7 +420,7 @@ def main():
         t=perf_counter();roads=GlobalRoads(args.graph,args.index_cache)
         pois=read_pois(args.poi_csv)
         if args.graph_pois:pois.extend(read_graph_pois(args.graph))
-        renderer=FinalMap(roads,pois,args.stroke);cache=Cache(roads,args.cache_cameras);setup=perf_counter()-t
+        renderer=FinalMap(roads,pois,args.stroke,args.boundaries);cache=Cache(roads,args.cache_cameras);setup=perf_counter()-t
         args.output.mkdir(parents=True,exist_ok=True)
         if args.full:
             render_full(args,cap,total,roads,renderer,cache,hashes,setup);return
