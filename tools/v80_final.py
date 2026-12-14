@@ -68,8 +68,12 @@ def choose_camera(roads,cache,targets,features,a,b,previous,args,hashes,sec):
         values=[score_result(r) for r in results if score_result(r) is not None]
         quality=.75*mean(values)+.25*min(values) if values else 1.
         passes=all(m["f1_2px"]>=args.min_f1 and m["f1_4px"]>=args.min_f4 for m in ms)
+        # Mild hysteresis prevents an accepted tour view from snapping back to
+        # the original dense center on the very next two-second block.
+        hold_passes=passes or (args.explore_seconds>0 and all(
+            m["f1_2px"]>=min(args.min_f1,.94) and m["f1_4px"]>=min(args.min_f4,.97) for m in ms))
         row=dict(camera=list(c),quality=quality,f1_2=mean([m["f1_2px"] for m in ms]),
-                 f1_4=mean([m["f1_4px"] for m in ms]),passes=passes)
+                 f1_4=mean([m["f1_4px"] for m in ms]),passes=passes,hold_passes=hold_passes)
         ranked.append(row); tested[c]=row
         return row
     tour_attempt=None
@@ -90,17 +94,20 @@ def choose_camera(roads,cache,targets,features,a,b,previous,args,hashes,sec):
         explored=tour_camera(roads,cache,targets,features,a,b,previous,args,probes)
         if explored is not None:
             c,detail=explored
-            if detail["reason"]=="tour_quality_pass" or evaluate(previous)["passes"]:
+            if detail["reason"]=="tour_quality_pass" or evaluate(previous)["hold_passes"]:
                 return c,detail
             # If the old camera is poor, let the unrestricted fallback choose
             # a better camera, but keep the tour diagnostics in the plan.
             tour_attempt=detail
         else:tour_attempt=None
     else:tour_attempt=None
-    if previous is not None and lo<=previous[2]<=hi and evaluate(previous)["passes"]:
+    if previous is not None and lo<=previous[2]<=hi and evaluate(previous)["hold_passes"]:
         return plan(previous,"reuse")
     for c in hints:
-        if evaluate(c)["passes"]:
+        # Initial block can start from a proven hint. After a tour begins,
+        # a failed camera must compete against global alternatives instead
+        # of immediately returning to the first historical hint.
+        if evaluate(c)["passes"] and (previous is None or args.explore_seconds<=0):
             return plan(c,"validated_v78_hint")
     pool=[]
     for i in probes:
