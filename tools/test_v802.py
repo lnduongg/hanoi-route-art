@@ -7,7 +7,7 @@ import numpy as np
 from shapely.geometry import box
 from v802_camera import due,remember,acceptable,tour_camera
 from v802_districts import DistrictContext
-from v80_map import project,W,H,DRAW_W,FinalMap
+from v80_map import project,W,H,MAP_W,DRAW_W,FinalMap
 from v63_global import global_screen
 
 def result(c,quality=.97,components=40,frame=0):
@@ -57,10 +57,10 @@ class DistrictTests(unittest.TestCase):
         dc.districts=[("West",box(-10000,-10000,0,10000)),("East",box(0,-10000,10000,10000))]
         dc.draw_geoms=dc.districts;dc.lo=np.array([-10000.,-10000.]);dc.hi=-dc.lo;dc.cached=None
         c=(-1000.,0.,12000.,30.)
-        info=dc.describe(c,W,H,DRAW_W)
+        info=dc.describe(c,MAP_W,H,DRAW_W)
         self.assertEqual(info["center_district"],"West")
         self.assertEqual(set(info["visible_districts"]),{"West","East"})
-        np.testing.assert_allclose(project(info["corners"],c),[[0,0],[W,0],[W,H],[0,H]],atol=1)
+        np.testing.assert_allclose(project(info["corners"],c),[[0,0],[MAP_W,0],[MAP_W,H],[0,H]],atol=1)
         self.assertEqual(dc.locator(info).size,(182,216))
     def test_no_title_badge(self):
         roads=SimpleNamespace(xy=np.array([[0.,0.],[1.,0.]]),edges=np.array([[0,1]]),names=[])
