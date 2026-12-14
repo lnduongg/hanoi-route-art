@@ -15,8 +15,7 @@ from v63_global import GlobalRoads,global_screen
 from v70_features import WIDTH,HEIGHT,source_mask,extract
 from v70_feature_lab import read_scene
 from v76_feature_lab import open_writer,publish_video,sha256_file
-from v77_direct import make_target
-from v78_coherence import CoherentProjection
+from v77_direct import make_target,Projection
 from v791_routes import reconstruct
 from v791_navigation import StreetMap,read_pois,read_graph_pois,readable_name_count
 
@@ -25,7 +24,7 @@ class Cache:
         self.roads=roads; self.capacity=capacity; self.items=OrderedDict()
     def get(self,c):
         c=tuple(c)
-        if c not in self.items: self.items[c]=CoherentProjection(self.roads,c)
+        if c not in self.items: self.items[c]=Projection(self.roads,c)
         self.items.move_to_end(c)
         while len(self.items)>self.capacity: self.items.popitem(last=False)
         return self.items[c]
@@ -94,12 +93,18 @@ def run_scene(args,cap,total,start,directory,roads,renderer,initial_camera=None,
     n=round(args.duration*args.fps); block=max(1,round(args.block_seconds*args.fps))
     cache=Cache(roads,args.cache_cameras); camera=initial_camera; previous=set(initial_edges or ())
     rows=[]; plans=[]; extraction=planning=routing=rendering=0.
-    temps=[directory/"comparison.partial.mp4"]; finals=[directory/"comparison.mp4"]
+    temps=[]; finals=[]; comparison_writer=None; map_writer=None
+    if not getattr(args,"full",False):
+        temps.append(directory/"comparison.partial.mp4"); finals.append(directory/"comparison.mp4")
     if renderer: temps.append(directory/"preview.partial.mp4"); finals.append(directory/"preview.mp4")
     writers=[]; stream=iter(read_scene(cap,start,args.duration,args.fps))
     try:
-        writers.append(open_writer(temps[0],args.fps,(WIDTH*3,HEIGHT+72)))
-        if renderer: writers.append(open_writer(temps[1],args.fps,(1280,720)))
+        if not getattr(args,"full",False):
+            comparison_writer=open_writer(directory/"comparison.partial.mp4",args.fps,(WIDTH*3,HEIGHT+72))
+            writers.append(comparison_writer)
+        if renderer:
+            map_writer=open_writer(directory/"preview.partial.mp4",args.fps,(1280,720))
+            writers.append(map_writer)
         with (directory/"routes.jsonl").open("w",encoding="utf-8") as route_file:
             for a in range(0,n,block):
                 t=perf_counter(); b=min(n,a+block)
@@ -131,15 +136,16 @@ def run_scene(args,cap,total,start,directory,roads,renderer,initial_camera=None,
                         row[k]=result[k]
                     route_file.write(json.dumps(dict(frame=i,camera=list(camera),chains=result["chains"]))+"\n")
                     previous=set(ids); routing+=perf_counter()-t; t=perf_counter()
-                    view=comparison(mask,result["direct_image"],result["image"],sec)
-                    writers[0].write(view)
+                    if comparison_writer is not None:
+                        view=comparison(mask,result["direct_image"],result["image"],sec)
+                        comparison_writer.write(view)
                     row["road_names_shown"]=None; row["pois_shown"]=None
                     if renderer:
                         mapped,names,pois=renderer.render(camera,result,sec,total)
                         row["road_names_shown"]=names; row["pois_shown"]=pois
-                        writers[1].write(mapped)
+                        map_writer.write(mapped)
                     if i in (0,n//2,n-1):
-                        cv2.imwrite(str(directory/f"frame_{i:04}.png"),view)
+                        if comparison_writer is not None: cv2.imwrite(str(directory/f"frame_{i:04}.png"),view)
                         if renderer: cv2.imwrite(str(directory/f"map_{i:04}.png"),mapped)
                     rows.append(row); rendering+=perf_counter()-t
                     if (i+1)%12==0 or i+1==n:
@@ -189,6 +195,9 @@ def main():
     p.add_argument("--graph-pois",action="store_true",help="Read actual named tagged nodes if available")
     p.add_argument("--index-cache",type=Path,default=Path("cache/v63_index"))
     p.add_argument("--output",type=Path,default=Path("output/v791_long"))
+    p.add_argument("--full",action="store_true",help="Render the full source with resumable chunks")
+    p.add_argument("--resume",action="store_true",help="Resume an existing full-render output")
+    p.add_argument("--chunk-seconds",type=float,default=8.)
     args=p.parse_args()
     if (not all(math.isfinite(v) and v>0 for v in (args.duration,args.block_seconds)) or args.fps<=0
         or round(args.duration*args.fps)<1 or len(set(args.starts))!=len(args.starts)
@@ -200,12 +209,15 @@ def main():
         or not 0<=args.camera_slack<=.1 or not 1<=args.cache_cameras<=4):
         p.error("Invalid benchmark settings")
     if args.poi_csv and not args.poi_source: p.error("--poi-source is required with --poi-csv")
-    if args.output.exists() and any(args.output.iterdir()): p.error("Choose an empty output directory")
+    if args.resume and not args.full: p.error("--resume requires --full")
+    if args.full and (args.no_map_preview or not math.isfinite(args.chunk_seconds) or args.chunk_seconds<args.block_seconds):
+        p.error("--full needs map preview and chunk-seconds >= block-seconds")
+    if args.output.exists() and any(args.output.iterdir()) and not (args.full and args.resume): p.error("Choose an empty output directory, or use --full --resume")
     hashes=(sha256_file(args.video),sha256_file(args.graph))
     cap=cv2.VideoCapture(str(args.video))
     try:
         fps=float(cap.get(cv2.CAP_PROP_FPS)); total=cap.get(cv2.CAP_PROP_FRAME_COUNT)/fps if fps>0 else 0.
-        if not cap.isOpened() or fps<=0 or any(s+args.duration>total+1e-5 for s in args.starts):
+        if not cap.isOpened() or fps<=0 or (not args.full and any(s+args.duration>total+1e-5 for s in args.starts)):
             p.error("Video unavailable or scene out of range")
         t=perf_counter(); roads=GlobalRoads(args.graph,args.index_cache)
         pois=read_pois(args.poi_csv)
@@ -214,6 +226,10 @@ def main():
         renderer=None if args.no_map_preview else StreetMap(roads,pois,poi_source)
         setup=perf_counter()-t; scenes=[]
         args.output.mkdir(parents=True,exist_ok=True)
+        if args.full:
+            from v791_full import render_full
+            render_full(args,cap,total,roads,renderer,hashes,run_scene,setup,poi_source,len(pois))
+            return
         for j,start in enumerate(args.starts,1):
             scenes.append(run_scene(args,cap,total,start,args.output/f"scene_{j:02d}_{start:g}s",roads,renderer))
     finally: cap.release()
