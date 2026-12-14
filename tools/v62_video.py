@@ -129,6 +129,9 @@ class Planner:
         return cache[key]
     def search_cameras(self,roads,pool,top): return screen(roads,pool,top)
     def plan(self,a,b,previous=None,hints=()):
+        selector=getattr(self,'block_selector',None)
+        if selector is not None:
+            return selector(a,b,previous,hints)
         ids=list(range(a,b)); probes=sorted(set(np.rint(np.linspace(a,b-1,min(self.samples,b-a))).astype(int).tolist()))
         def quality(cam,indices,fast=False): return rank([self.get(cam,i,fast)[0] for i in indices],self.gate)
         def accepted(cam): return all(self.gate(self.get(cam,i)[0]) for i in ids)
