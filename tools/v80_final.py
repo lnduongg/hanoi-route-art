@@ -217,6 +217,10 @@ def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=No
                 for k,v in raw["metrics"].items():row["direct_"+k]=v
                 for k,v in raw["feasibility"].items():row[k]=v
                 if args.gap_bridge:
+                    # These two temporal metrics describe the untouched V8 seed,
+                    # not the final gap-enhanced image.
+                    row["v80_edge_jaccard"]=row.pop("edge_jaccard")
+                    row["v80_stable_pixel_jaccard"]=row.pop("stable_pixel_jaccard")
                     for k,v in base["metrics"].items():row["v80_"+k]=v
                     for k in ("baseline_components","baseline_display_components","display_components",
                               "baseline_thin_components","thin_components","gap_edges","gap_joins",
