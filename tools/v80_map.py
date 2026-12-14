@@ -1,4 +1,4 @@
-"""V8.0.3 legacy-style sidebar and compact geographic map.
+"""V8.0.5 comparison-ready sidebar and unchanged geographic map.
 
 Map and artwork share one projection. The side panel never covers artwork.
 District statistics are attributed by actual selected road-subedge midpoints.
@@ -13,6 +13,8 @@ W,H=1280,720
 MAP_W=960
 DRAW_W=880.
 PAPER="#171c21"
+# Reserved empty 4:3 source-video rectangle (x, y, width, height).
+SOURCE_BOX=(980,12,280,210)
 CREDITS="""Road data: © OpenStreetMap contributors (ODbL)
 https://www.openstreetmap.org/copyright
 
@@ -135,29 +137,31 @@ class FinalMap:
                 size-=1;f=font(size,bold)
             d.text((x,y),str(s),font=f,fill=color)
         d.line((MAP_W,0,MAP_W,H),fill="#35434e")
-        text(23,"Hanoi Route Art",23,True,"#e4edf3")
-        text(53,"Bad Apple!!",14)
-        d.line((x,80,W-20,80),fill="#35434e")
-        text(100,"Current areas")
+        # The top of the sidebar is intentionally empty for Premiere.
+        # 280x210 at x=980, y=12, matching the original 4:3 video.
+        d.line((x,235,W-20,235),fill="#35434e")
+        text(245,"Current areas")
         name=self.active[0] if self.active else "No highlighted roads" if not len(paths) else "Outside district data"
         if len(self.active)>1:name+=f" +{len(self.active)-1}"
-        text(122,name,25,True,"#e4edf3")
-        text(156,"Historical districts / 2020")
-        text(185,"Traced road length")
-        text(205,f"{length/1000:.2f} km",28,True,"#e4edf3")
-        text(251,"District locator")
+        text(265,name,25,True,"#e4edf3")
+        text(303,"Traced road length")
+        text(322,f"{length/1000:.2f} km",27,True,"#e4edf3")
+        text(365,"District locator")
         mini=self.locator(self.active)
-        if mini is not None:frame.paste(mini,(x,274))
-        else:text(304,"District data unavailable")
-        text(462,"Areas used")
+        if mini is not None:frame.paste(mini,(x,385))
+        else:text(420,"District data unavailable")
+        text(572,"Areas used")
         for i,name in enumerate(reversed(self.history[-5:])):
-            text(484+i*23,name,16,False,"#8bd5ea" if name in self.active else "#a0adb7")
-        d.line((x,610,W-20,610),fill="#35434e")
-        text(622,"© OpenStreetMap contributors",12)
-        text(640,"openstreetmap.org/copyright",11)
-        if self.district_context:
-            text(658,"geoBoundaries · OCHA ROAP / Viet Nam",11)
-            text(674,"2020 · CC BY 3.0 IGO · geoboundaries.org",10)
+            text(594+i*21,name,16,False,"#8bd5ea" if name in self.active else "#a0adb7")
+        # Consolidated map-data attribution outside the sidebar, below the
+        # artwork viewport. Keep the full attribution in credits.txt.
+        credit="© OpenStreetMap contributors"
+        if self.district_context:credit+=" · geoBoundaries (CC BY 3.0 IGO)"
+        cf=font(11)
+        cw=int(d.textlength(credit,font=cf))
+        cx=MAP_W-14-cw
+        d.rounded_rectangle((cx-6,H-24,MAP_W-8,H-7),radius=3,fill=PAPER)
+        d.text((cx,H-22),credit,font=cf,fill="#a0adb7")
         d.text((18,H-65),clock(sec)+" / "+clock(total),font=font(12),fill="#a0adb7")
         d.line((15,H-3,MAP_W-15,H-3),fill="#35434e",width=2)
         d.line((15,H-3,15+int((MAP_W-30)*min(max(sec/max(total,1.),0.),1.)),H-3),fill="#8bd5ea",width=2)
