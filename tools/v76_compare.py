@@ -36,9 +36,10 @@ def number(row,key):
 
 def delta_metric(old,new,key):
     pairs=[(number(a,key),number(b,key)) for a,b in zip(old,new)]
-    if any((a is None)!=(b is None) for a,b in pairs):
-        raise ValueError(f"Different blank/reference status for {key}")
-    pairs=[(a,b) for a,b in pairs if a is not None]
+    # Both blank = no target and no drawn pixels. Skip equal blank pairs.
+    # If only one is blank, the other emitted spurious pixels on that reference.
+    pairs=[(1. if a is None else a,1. if b is None else b)
+           for a,b in pairs if a is not None or b is not None]
     if not pairs:
         return dict(before=None,after=None,delta=None,improved=0,regressed=0,unchanged=0,frames=0)
     ds=[b-a for a,b in pairs]
