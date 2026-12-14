@@ -110,6 +110,11 @@ class FinalMap:
         if len(self.locators)>48:self.locators.clear()
         self.locators[key]=im;return im
 
+    def remember_areas(self,active):
+        # Stable discovery order: repeated visits do not reshuffle the sidebar.
+        for name in active:
+            if name not in self.history:self.history.append(name)
+
     def render(self,camera,result,sec,total):
         bg,labels,pois=self.background(camera);bg=bg.copy();paths=result["paths"]
         if len(paths):
@@ -118,9 +123,7 @@ class FinalMap:
                 cv2.polylines(art,seg[a:a+50000],False,(235,209,150),self.stroke,cv2.LINE_AA)
             bg[:,:MAP_W]=art
         area=self.areas(paths);self.active=[n for n,_ in area]
-        for name in reversed(self.active):
-            if name in self.history:self.history.remove(name)
-            self.history.append(name)
+        self.remember_areas(self.active)
         length=float(np.linalg.norm(np.diff(np.asarray(paths),axis=1),axis=2).sum()) if len(paths) else 0.
         frame=Image.fromarray(cv2.cvtColor(bg,cv2.COLOR_BGR2RGB));d=ImageDraw.Draw(frame)
         x=MAP_W+20
