@@ -136,10 +136,16 @@ def average(rows,k):
 def compare(rows,k):
     pairs=[(r["v77_"+k],r[k]) for r in rows if r["v77_"+k] is not None and r[k] is not None]
     ds=[b-a for a,b in pairs]
-    return dict(before=mean(a for a,b in pairs) if pairs else None,
-                after=mean(b for a,b in pairs) if pairs else None,
-                delta=mean(ds) if ds else None,improved=sum(d>1e-9 for d in ds),
-                regressed=sum(d< -1e-9 for d in ds),unchanged=sum(abs(d)<=1e-9 for d in ds),frames=len(ds))
+    # Component count and ratio are lower-is-better; edge count is diagnostic.
+    direction=-1 if k in ("weak_components","fragmentation_ratio") else 1
+    out=dict(before=mean(a for a,b in pairs) if pairs else None,
+             after=mean(b for a,b in pairs) if pairs else None,
+             delta=mean(ds) if ds else None,unchanged=sum(abs(d)<=1e-9 for d in ds),frames=len(ds))
+    if k=="selected_edges":
+        out.update(increased=sum(d>1e-9 for d in ds),decreased=sum(d< -1e-9 for d in ds))
+    else:
+        out.update(improved=sum(direction*d>1e-9 for d in ds),regressed=sum(direction*d< -1e-9 for d in ds))
+    return out
 
 def run_scene(args,cap,total,start,folder,roads,cart,baseline):
     folder.mkdir(parents=True)
