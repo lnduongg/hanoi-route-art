@@ -13,10 +13,10 @@ import numpy as np
 
 from v77_direct import Components,distance,f1,pixel_metrics
 from v71_features_routing import raster
-from v80_map import project,W,H
+from v80_map import project,MAP_W,H
 
 def screen_labels(roads,ids,camera,stroke):
-    mask=np.zeros((H,W),np.uint8)
+    mask=np.zeros((H,MAP_W),np.uint8)
     ids=np.asarray(sorted(ids),np.int64)
     if len(ids):
         seg=project(roads.xy[roads.edges[ids]],camera)
@@ -145,7 +145,7 @@ def bridge(p,target,seed,previous=None,stroke=3,gap=7.,radius=4.,
         pts=project(roads.xy[nodes],p.camera)
         labels={}
         for u,(x,y) in zip(nodes,pts):
-            labels[int(u)]=(int(tl[y,x]),int(nl[y,x])) if 0<=x<W and 0<=y<H else (0,0)
+            labels[int(u)]=(int(tl[y,x]),int(nl[y,x])) if 0<=x<MAP_W and 0<=y<H else (0,0)
         tu=LabelUnion(thick);nu=LabelUnion(thin)
         ranked=[]
         for cost,u,v,path in candidates:
