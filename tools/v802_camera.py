@@ -38,6 +38,7 @@ def source_pool(targets,features,probes):
 
 def acceptable(old,new,loss,component_slack):
     """Compare matching probes; never hide a failure behind a good mean."""
+    if not old["samples"] or [x["frame"] for x in old["samples"]]!=[x["frame"] for x in new["samples"]]:return False
     for a,b in zip(old["samples"],new["samples"]):
         for k,floor,margin in (("f1_2px",.94,loss),("f1_4px",.97,min(loss,.01)),
                                ("coverage_2px",.90,loss+.005),("f1_1px",.86,loss+.015)):
