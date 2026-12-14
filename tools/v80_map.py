@@ -12,8 +12,11 @@ def project(xy,camera):
     return np.rint((pixels(xy,camera)-[239.5,179.5])*DRAW_W/480.+[W/2,H/2]).astype(np.int32)
 
 class FinalMap:
-    def __init__(self,roads,pois=(),stroke=3):
+    def __init__(self,roads,pois=(),stroke=3,boundaries=None):
         self.roads=roads; self.pois=list(pois); self.stroke=stroke; self.cached=None
+        from v802_districts import DistrictContext
+        self.district_context=DistrictContext(boundaries) if boundaries else None
+        self.location=None
 
     def background(self,camera):
         camera=tuple(camera)
@@ -25,10 +28,13 @@ class FinalMap:
             seg=xy[self.roads.edges[a:a+50000]]
             keep=(seg[:,:,0].max(1)>=0)&(seg[:,:,0].min(1)<W)&(seg[:,:,1].max(1)>=0)&(seg[:,:,1].min(1)<H)
             cv2.polylines(bg,seg[keep],False,(43,37,34),1,cv2.LINE_AA)
+        if self.district_context:
+            self.district_context.boundaries(bg,camera,project)
+            self.location=self.district_context.describe(camera,W,H,DRAW_W)
         img=Image.fromarray(cv2.cvtColor(bg,cv2.COLOR_BGR2RGB))
         d=ImageDraw.Draw(img)
-        # Exclude small corner title/scale/attribution areas.
-        occupied=[(0,0,195,87),(0,H-55,195,H),(W-265,H-48,W,H)]
+        occupied=[(0,H-72,205,H),(W-265,H-48,W,H)]
+        if self.district_context:occupied.append((W-194,8,W-8,232))
         used=set(); labels=pois=0
         def place(name,center,size,fill,bold=False):
             f=font(size,bold); box=d.textbbox((0,0),name,font=f,stroke_width=1)
@@ -39,6 +45,10 @@ class FinalMap:
             if any(r[0]<b[2] and r[2]>b[0] and r[1]<b[3] and r[3]>b[1] for b in occupied):return False
             d.text((x-box[0],y-box[1]),name,font=f,fill=fill,stroke_width=1,stroke_fill="#171513")
             occupied.append(r);used.add(name);return True
+        if self.location:
+            # Place district names first; minor road labels cannot obscure them.
+            for name,_,point in self.location["labels"]:
+                place(name,project(point,camera),17,"#bcc9d4",True)
         for name,point in self.pois:
             if pois>=10:break
             if name not in used and place(name,project(point,camera),14,"#81968d",True):pois+=1
@@ -47,9 +57,9 @@ class FinalMap:
             if labels>=20:break
             if name in used or length*DRAW_W/camera[2]<16:continue
             if place(name,project(mid,camera),13,"#777f86"):labels+=1
-        d.rounded_rectangle((12,12,182,79),radius=8,fill="#171b20",outline="#343d46")
-        d.text((23,20),"HANOI",font=font(23,True),fill="#e4edf3")
-        d.text((24,52),"BAD APPLE!!",font=font(13,False),fill="#9cbed0")
+        if self.district_context:
+            img.paste(self.district_context.locator(self.location),(W-194,8))
+            d.text((W-245,H-56),"Boundaries: OCHA ROAP / Viet Nam (2020)",font=font(9),fill="#90a0ac")
         # True map scale bar; source rectangle and entire map use the same transform.
         mpp=camera[2]/DRAW_W
         meters=min((100,200,500,1000,2000,5000),key=lambda m:abs(m/mpp-85))
@@ -72,6 +82,6 @@ class FinalMap:
             # Draw exact world subedges, never infer lines across gaps.
             for a in range(0,len(seg),50000):
                 cv2.polylines(bg,seg[a:a+50000],False,(235,209,150),self.stroke,cv2.LINE_AA)
-        # Time in side margin; no debug panel, fake endpoints or route counts.
-        cv2.putText(bg,clock(sec),(18,105),cv2.FONT_HERSHEY_SIMPLEX,.45,(160,170,178),1,cv2.LINE_AA)
+        # No title badge. Keep timestamp beside the scale at bottom left.
+        cv2.putText(bg,clock(sec),(18,H-57),cv2.FONT_HERSHEY_SIMPLEX,.45,(160,170,178),1,cv2.LINE_AA)
         return bg,labels,pois
