@@ -245,9 +245,9 @@ def settings(args,hashes,n):
                 poi_sha256=sha256_file(args.poi_csv) if args.poi_csv else None,
                 boundaries_sha256=sha256_file(args.boundaries) if args.boundaries else None,
                 explore_seconds=args.explore_seconds,move_km=args.move_km,
-                camera_loss=args.camera_loss,component_slack=args.component_slack,
+                camera_loss=args.camera_loss,camera_loss_fine=args.camera_loss_fine,component_slack=args.component_slack,
                 compact_min_f1=args.compact_min_f1,compact_min_f4=args.compact_min_f4,
-                max_view_overlap=args.max_view_overlap,layout='legacy_sidebar_v803')
+                max_view_overlap=args.max_view_overlap,layout='legacy_sidebar_v804')
 
 def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
     root=args.output.resolve();source_fps=float(cap.get(cv2.CAP_PROP_FPS))
@@ -314,7 +314,7 @@ def main():
     p.add_argument("--graph",type=Path,required=True);p.add_argument("--video",type=Path,required=True)
     p.add_argument("--starts",nargs="+",type=float,default=[60,120]);p.add_argument("--duration",type=float,default=2.)
     p.add_argument("--fps",type=int,default=24);p.add_argument("--block-seconds",type=float,default=2.)
-    p.add_argument("--scales-km",nargs="+",type=float,default=[6,8,10,12,16])
+    p.add_argument("--scales-km",nargs="+",type=float,default=[4,5,6,8,10,12])
     p.add_argument("--angles",nargs="+",type=float,default=[-30,-15,0,15,30])
     p.add_argument("--top",type=int,default=4);p.add_argument("--finalists",type=int,default=2)
     p.add_argument("--probes",type=int,default=3);p.add_argument("--camera-slack",type=float,default=.012)
@@ -330,6 +330,7 @@ def main():
     p.add_argument("--explore-seconds",type=float,default=8.,help="Periodic search for a geographically different view; 0 disables")
     p.add_argument("--move-km",type=float,default=5.5)
     p.add_argument("--camera-loss",type=float,default=.03)
+    p.add_argument("--camera-loss-fine",type=float,default=.075,help="Maximum F1@1px loss per matching probe when changing areas")
     p.add_argument("--component-slack",type=float,default=.35)
     p.add_argument("--compact-min-f1",type=float,default=.92)
     p.add_argument("--compact-min-f4",type=float,default=.97)
@@ -338,7 +339,7 @@ def main():
     args=p.parse_args()
     if (not math.isfinite(args.explore_seconds) or args.explore_seconds<0
         or not math.isfinite(args.move_km) or not 1<=args.move_km<=35
-        or not 0<=args.camera_loss<=.04 or not 0<=args.component_slack<=1
+        or not 0<=args.camera_loss<=.04 or not 0<=args.camera_loss_fine<=.12 or not 0<=args.component_slack<=1
         or not .85<=args.compact_min_f1<=1 or not .93<=args.compact_min_f4<=1
         or not 0<=args.max_view_overlap<=1):
         p.error("Invalid geographic exploration settings")
