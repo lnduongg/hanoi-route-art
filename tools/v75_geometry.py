@@ -101,7 +101,7 @@ def refine_frame(roads,features,mask,camera,baseline,traces,gate,args,prior):
             and primary.frame_guard(original_main,main,gate,None)
             and temporal_guard(original_keys,all_keys(main,details),prior)
             and details_still_drawn(main,details)):
-        main=original_main; details=original_details; score=original_score
+        main=original_main; details=original_details; score=original_score; chosen=list(traces)
         for key in ("v75_primary_kept","v75_closed_kept","v75_thin_kept"):
             diag[key]=0
         diag["v75_rejected"]+=1
@@ -120,7 +120,7 @@ def refine_frame(roads,features,mask,camera,baseline,traces,gate,args,prior):
                 v73_closed_routed=original_main[0]["closed_routed"],
                 v73_thin_matches=original_score["thin_matches"],
                 v73_particle_matches=original_score["particle_matches"])
-    return dict(main=main,details=details,score=score,baseline=baseline["baseline"],
+    return dict(main=main,details=details,score=score,traces=chosen,baseline=baseline["baseline"],
                 control_image=raster(list(original_main[1])+original_details[0],camera),
                 diagnostics=dict(baseline["diagnostics"],**diag))
 
