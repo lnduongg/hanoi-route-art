@@ -137,7 +137,7 @@ def compare(rows,k):
     pairs=[(r["v77_"+k],r[k]) for r in rows if r["v77_"+k] is not None and r[k] is not None]
     ds=[b-a for a,b in pairs]
     # Component count and ratio are lower-is-better; edge count is diagnostic.
-    direction=-1 if k in ("weak_components","fragmentation_ratio") else 1
+    direction=-1 if k in ("weak_components","fragmentation_ratio","screen_components_2x") else 1
     out=dict(before=mean(a for a,b in pairs) if pairs else None,
              after=mean(b for a,b in pairs) if pairs else None,
              delta=mean(ds) if ds else None,unchanged=sum(abs(d)<=1e-9 for d in ds),frames=len(ds))
@@ -187,6 +187,10 @@ def run_scene(args,cap,total,start,folder,roads,cart,baseline):
             row=dict(frame=i,timestamp=sec,camera=str(camera),reference_pixels=int(target.reference.sum()),
                      v77_selected_edges=len(seed),selected_edges=len(result["ids"]),
                      v77_weak_components=result["baseline_components"],weak_components=result["weak_components"],
+                     v77_screen_components_2x=result["baseline_screen_components_2x"],
+                     screen_components_2x=result["screen_components_2x"],
+                     v77_screen_largest_fraction_2x=result["baseline_screen_largest_fraction_2x"],
+                     screen_largest_fraction_2x=result["screen_largest_fraction_2x"],
                      v77_fragmentation_ratio=result["baseline_components"]/max(len(seed),1),
                      fragmentation_ratio=result["weak_components"]/max(len(result["ids"]),1),
                      v77_edge_jaccard=jaccard(seed,previous_seed) if previous_camera==camera else None,
@@ -247,7 +251,7 @@ def run_scene(args,cap,total,start,folder,roads,cart,baseline):
                  camera_changes=len(plan)-1,
                  v77_experiment_seconds=sum(scene[k] for k in ("extraction_seconds","planning_seconds","direct_seconds","render_seconds")))
     for k in rows[0]:
-        if k.endswith(("1px","2px","4px","6px","_jaccard","_ratio","selected_edges","weak_components")):
+        if k.endswith(("1px","2px","4px","6px","_jaccard","_ratio","selected_edges","weak_components","_2x")):
             summary[k]=average(rows,k)
         elif k in ("representative_swaps","added_edges","removed_edges","exact_bridge_edges",
                    "bridge_expansions","rejected","guard_regressed","blank_with_boundary","v77_blank_with_boundary"):
@@ -301,7 +305,8 @@ def main():
         scenes=[]; all_rows=[]; comparisons=[]
         keys=["source_all_f1_1px","source_all_f1_2px","source_all_f1_4px","source_all_f1_6px",
               "silhouette_recall_2px","thin_recall_2px","particle_recall_2px",
-              "edge_jaccard","stable_pixel_jaccard","weak_components","fragmentation_ratio","selected_edges"]
+              "edge_jaccard","stable_pixel_jaccard","weak_components","fragmentation_ratio","selected_edges",
+              "screen_components_2x","screen_largest_fraction_2x"]
         for j,start in enumerate(args.starts,1):
             s,rows=run_scene(args,cap,total,start,args.output/f"scene_{j:02d}_{start:g}s",
                              roads,cart,baselines[start])
@@ -319,7 +324,8 @@ def main():
                        "Timing excludes V7.7 generation; not an end-to-end speed comparison.",
                        "Stable pixel Jaccard restricted to shared 1.5px source-guide corridor; no optical flow.",
                        "Weak connectivity does not certify a continuous directed route.",
-                       "Display stroke/background do not enter raw-raster F1."])
+                       "Display stroke/background do not enter raw-raster F1.",
+                       "2x screen continuity is measured on unthickened real-edge geometry."])
     comparison_data=dict(seed_mode=args.seed_mode,frames=len(all_rows),
                          metrics={k:compare(all_rows,k) for k in keys},scenes=comparisons,
                          guard_regressed=sum(r["guard_regressed"] for r in all_rows))
