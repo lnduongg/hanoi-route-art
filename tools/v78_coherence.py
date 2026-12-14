@@ -38,7 +38,13 @@ class CoherentProjection(Projection):
     def footprint(self,g):
         g=int(g)
         if g not in self.footprints:
-            self.footprints[g]=line_pixels(self.groups[g])
+            a,b=self.groups[g]
+            if np.array_equal(a,b):
+                x,y=map(int,a)
+                self.footprints[g]=(np.array([y*WIDTH+x],np.int32)
+                                    if 0<=x<WIDTH and 0<=y<HEIGHT else np.empty(0,np.int32))
+            else:
+                self.footprints[g]=line_pixels(self.groups[g])
         return self.footprints[g]
 
     def nearby(self,dt,radius):
@@ -154,7 +160,8 @@ def exact_connect(p,ids,image,guide_distance,previous,max_edges=64,max_hops=4,ma
     comp=Components(p.roads.edges[np.asarray(sorted(ids),np.int64)])
     flat=image.ravel()
     adjacency=defaultdict(list)
-    for g in p.nearby(guide_distance,3.):
+    # Actual drawn pixels are a tighter conservative filter than the guide.
+    for g in p.nearby(distance(image),0.):
         fp=p.footprint(g)
         if not len(fp) or not flat[fp].all(): continue
         for e in p.members(int(g)):
@@ -211,7 +218,7 @@ def refine(p,target,seed,previous=None,old_image=None,old_guide=None,
     cm=pixel_metrics(target.reference,candidate,target.reference_distance)
     cd=detail_recall(target,candidate)
     if not preserves(bm,cm,bd,cd):
-        ids=set(seed); candidate=base; swaps=0; rejected+=1
+        ids=set(seed); candidate=base; cm=bm; cd=bd; swaps=0; rejected+=1
     # Representative replacement must not increase graph fragmentation ratio
     # without a real pixel improvement. Compare actual graph components.
     c0=weak_components(p.roads,ids)
