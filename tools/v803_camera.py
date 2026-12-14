@@ -22,7 +22,8 @@ def overlap_fraction(a,b):
 
 def scale_bands(scales):
     scales=sorted(set(float(s)*1000. for s in scales))
-    return [b for b in ([s for s in scales if s<=8000.],
+    return [b for b in ([s for s in scales if s<=5000.],
+                        [s for s in scales if 5000.<s<=8000.],
                         [s for s in scales if 8000.<s<=12000.],
                         [s for s in scales if s>12000.]) if b]
 
@@ -31,14 +32,22 @@ def passes(row,args):
         r["f1_2px"]>=args.compact_min_f1 and r["f1_4px"]>=args.compact_min_f4
         for r in row["samples"])
 
-def comparable(old,new,args):
+def comparison_failures(old,new,args):
     if not old["samples"] or [x["frame"] for x in old["samples"]]!=[x["frame"] for x in new["samples"]]:
-        return False
+        return [{"metric":"probe_mismatch"}]
+    failures=[]
     for a,b in zip(old["samples"],new["samples"]):
         for k,loss in (("f1_2px",args.camera_loss),("f1_4px",min(args.camera_loss,.02)),
-                       ("f1_1px",args.camera_loss+.015),("coverage_2px",args.camera_loss+.01)):
-            if b[k]+1e-9<a[k]-loss:return False
-    return new["display_components"]<=old["display_components"]*(1.+args.component_slack)+6.
+                       ("f1_1px",args.camera_loss_fine),("coverage_2px",args.camera_loss+.01)):
+            if b[k]+1e-9<a[k]-loss:
+                failures.append(dict(frame=a["frame"],metric=k,previous=a[k],candidate=b[k],allowed_loss=loss))
+    maximum=old["display_components"]*(1.+args.component_slack)+6.
+    if new["display_components"]>maximum:
+        failures.append(dict(metric="display_components",candidate=new["display_components"],maximum=maximum))
+    return failures
+
+def comparable(old,new,args):
+    return not comparison_failures(old,new,args)
 
 def quality(row):
     vals=[.20*r["f1_1px"]+.60*r["f1_2px"]+.20*r["f1_4px"] for r in row["samples"]]
@@ -106,7 +115,8 @@ def choose_compact(roads,cache,targets,features,a,b,previous,args,sec,hints=()):
         accepted=[]
         for c in list(dict.fromkeys(candidates))[:args.finalists]:
             r=test(c)
-            r["acceptable"]=r["passes_compact_floor"] and (not periodic or old is None or comparable(old,r,args))
+            r["comparison_failures"]=comparison_failures(old,r,args) if periodic and old is not None else []
+            r["acceptable"]=r["passes_compact_floor"] and not r["comparison_failures"]
             if r["acceptable"]:
                 accepted.append(r)
                 # Avoid expensive full reconstruction of extra candidates
