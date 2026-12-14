@@ -5,8 +5,9 @@ interpolated positions, previous-frame ghost pixels, or modified geometry.
 """
 from collections import Counter,defaultdict,deque
 import numpy as np
+import cv2
 from v77_direct import Projection,Components,distance,line_pixels,pixel_metrics,objective
-from v71_features_routing import raster
+from v71_features_routing import raster,pixels
 from v70_features import WIDTH,HEIGHT
 
 class CoherentProjection(Projection):
@@ -66,6 +67,20 @@ def stable_corridor_jaccard(old,new,old_guide,current_guide):
     a=(old!=0)&shared; b=(new!=0)&shared
     union=int((a|b).sum())
     return float((a&b).sum()/union) if union else None
+
+def screen_continuity(paths,camera):
+    """8-connected components of unthickened original edge raster at 2x.
+    This is image connectivity, not graph connectivity or display stroke.
+    """
+    out=np.zeros((HEIGHT*2,WIDTH*2),np.uint8)
+    if len(paths):
+        p=np.rint((pixels(paths,camera)+.5)*2.-.5).astype(np.int32)
+        cv2.polylines(out,p,False,1,1,cv2.LINE_8)
+    n,_,stats,_=cv2.connectedComponentsWithStats(out,connectivity=8)
+    count=n-1
+    total=int(out.sum())
+    fraction=float(stats[1:,cv2.CC_STAT_AREA].max()/total) if total else None
+    return count,fraction
 
 def detail_recall(target,actual):
     ad=distance(actual)
@@ -241,7 +256,11 @@ def refine(p,target,seed,previous=None,old_image=None,old_guide=None,
         raise RuntimeError("Output contains non-road pixels")
     arr=np.asarray(sorted(joined),np.int64)
     paths=p.roads.xy[p.roads.edges[arr]]
-    return dict(ids=arr,paths=paths,image=image,baseline_image=base,metrics=m,baseline_metrics=bm,
+    seed_paths=p.roads.xy[p.roads.edges[np.asarray(sorted(seed),np.int64)]]
+    before_screen,before_fraction=screen_continuity(seed_paths,p.camera)
+    screen,screen_fraction=screen_continuity(paths,p.camera)
+    return dict(screen_components_2x=screen,baseline_screen_components_2x=before_screen,
+                screen_largest_fraction_2x=screen_fraction,baseline_screen_largest_fraction_2x=before_fraction,ids=arr,paths=paths,image=image,baseline_image=base,metrics=m,baseline_metrics=bm,
                 detail=d,baseline_detail=bd,weak_components=weak_components(p.roads,joined),
                 baseline_components=before_components,representative_swaps=swaps,
                 added_edges=len(joined-seed),removed_edges=len(seed-joined),
