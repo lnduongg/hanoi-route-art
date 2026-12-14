@@ -106,6 +106,7 @@ def render_full(args,cap,total,roads,renderer,hashes,run_scene,setup,poi_source,
                    scales_km=args.scales_km,angles=args.angles,top=args.top,probes=args.probes,
                    max_routes=args.max_routes,corridor=args.corridor,anchor_step=args.anchor_step,
                    lookahead=args.lookahead,camera_slack=args.camera_slack,
+                   reuse_min_f1=args.reuse_min_f1,reuse_min_f4=args.reuse_min_f4,
                    graph_pois=args.graph_pois,poi_source=poi_source,poi_count=poi_count,
                    poi_sha256=sha256_file(args.poi_csv) if args.poi_csv else None)
     signature["code_sha256"]={name:sha256_file(Path(__file__).with_name(name)) for name in (
