@@ -25,6 +25,7 @@ from v791_navigation import read_pois,read_graph_pois
 from v791_full import write_json,video_ok,abandon,stitch
 from v80_cache import Cache
 from v80_map import FinalMap,W,H
+from v801_gap import bridge,quality_ok
 
 # Exact successful optimized camera plans from the V7.8 Hanoi benchmark.
 # These hints are used only for the identical graph and source file hashes.
@@ -109,12 +110,13 @@ def choose_camera(roads,cache,targets,features,a,b,previous,args,hashes,sec):
     winner=max(ranked,key=lambda r:(r["quality"]+(args.camera_slack if tuple(r["camera"])==previous else 0.),r["quality"]))
     return plan(winner["camera"],"search")
 
-def comparison(mask,base,final,sec):
+def comparison(mask,base,final,sec,gap=False):
     def art(m):
         out=np.full((HEIGHT,WIDTH,3),(24,21,19),np.uint8);out[m!=0]=(235,209,150);return out
     panels=np.hstack((cv2.cvtColor(mask*255,cv2.COLOR_GRAY2BGR),art(base),art(final)))
     out=cv2.copyMakeBorder(panels,36,36,0,0,cv2.BORDER_CONSTANT,value=(24,21,19))
-    for i,label in enumerate((f"Source | {sec:.2f}s","V7.7 direct edges","V8 | coherent road edges")):
+    for i,label in enumerate((f"Source | {sec:.2f}s","V8 base" if gap else "V7.7 direct edges",
+                              "V8.0.1 | real gap bridges" if gap else "V8 | coherent road edges")):
         cv2.putText(out,label,(i*WIDTH+10,25),cv2.FONT_HERSHEY_SIMPLEX,.55,(220,230,235),1,cv2.LINE_AA)
     cv2.putText(out,"Real Hanoi road geometry only | separate road fragments allowed",
                 (10,HEIGHT+60),cv2.FONT_HERSHEY_SIMPLEX,.52,(160,170,180),1,cv2.LINE_AA)
@@ -132,6 +134,26 @@ def load_state(path,roads):
         or any(x.ndim!=1 or x.dtype.kind not in "iu" or np.any(x<0) or np.any(x>=len(roads.edges)) for x in (seed,ids))):
         raise ValueError("Invalid checkpoint state")
     return c,set(map(int,seed)),set(map(int,ids)),im,guide
+
+def gap_refine(args,p,target,base,previous):
+    return bridge(p,target,base["ids"],previous=previous,stroke=args.stroke,
+                  gap=args.gap_pixels,radius=args.gap_corridor,max_added=args.gap_max_edges,
+                  max_joins=args.gap_max_joins,loss2=args.gap_loss2,loss4=args.gap_loss4)
+
+def add_gap_args(p):
+    p.add_argument("--gap-bridge",action="store_true")
+    p.add_argument("--gap-pixels",type=float,default=7.)
+    p.add_argument("--gap-corridor",type=float,default=4.)
+    p.add_argument("--gap-max-edges",type=int,default=1024)
+    p.add_argument("--gap-max-joins",type=int,default=240)
+    p.add_argument("--gap-loss2",type=float,default=.02)
+    p.add_argument("--gap-loss4",type=float,default=.01)
+
+def valid_gap_args(args):
+    return (math.isfinite(args.gap_pixels) and 1<=args.gap_pixels<=12
+            and math.isfinite(args.gap_corridor) and 1<=args.gap_corridor<=6
+            and 0<=args.gap_max_edges<=4096 and 0<=args.gap_max_joins<=600
+            and 0<=args.gap_loss2<=.04 and 0<=args.gap_loss4<=.02)
 
 def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=None):
     folder.mkdir(parents=True)
@@ -176,23 +198,38 @@ def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=No
                        (result["metrics"][k] is None or result["metrics"][k]+1e-9<raw["metrics"][k])
                        for k in ("f1_1px","f1_2px","f1_4px")):
                     raise RuntimeError("Refinement guard regressed")
+                # Preserve V8's state and guards; bridging is an additive final stage.
+                base=result; base_ids=ids
+                if args.gap_bridge:
+                    gap=gap_refine(args,p,target,base,prev)
+                    if not quality_ok(base["metrics"],gap["metrics"],args.gap_loss2,args.gap_loss4):
+                        raise RuntimeError("Gap stage exceeded quality budget")
+                    result=dict(base); result.update(gap)
+                    ids=set(map(int,result["ids"]))
                 m=result["metrics"]
                 row=dict(frame=i,timestamp=sec,scale_km=camera[2]/1000.,reference_pixels=int(target.reference.sum()),
                          selected_edges=len(ids),weak_components=result["weak_components"],
-                         edge_jaccard=len(ids&prev)/len(ids|prev) if prev and ids|prev else None,
-                         stable_pixel_jaccard=result["stable_pixel_jaccard"],guard_regressed=result["guard_regressed"],
+                         edge_jaccard=len(base_ids&prev)/len(base_ids|prev) if prev and base_ids|prev else None,
+                         stable_pixel_jaccard=base["stable_pixel_jaccard"],guard_regressed=base["guard_regressed"],
                          below_quality=int(m["f1_2px"] is not None and (m["f1_2px"]<args.min_f1 or m["f1_4px"]<args.min_f4)),
                          blank_with_boundary=int(target.reference.any() and not result["image"].any()))
                 for k,v in m.items():row["source_all_"+k]=v
                 for k,v in raw["metrics"].items():row["direct_"+k]=v
                 for k,v in raw["feasibility"].items():row[k]=v
+                if args.gap_bridge:
+                    for k,v in base["metrics"].items():row["v80_"+k]=v
+                    for k in ("baseline_components","baseline_display_components","display_components",
+                              "baseline_thin_components","thin_components","gap_edges","gap_joins",
+                              "visible_joins","gap_proposals","gap_attempts","gap_expansions",
+                              "gap_guard_rejected","gap_fallback"):
+                        row[k]=result[k]
                 arrays.append(np.asarray(sorted(ids),np.int64));cameras.append(camera)
-                seed_prev,prev=seed,ids;old_image=result["image"];old_guide=target.guide_distance
+                seed_prev,prev=seed,base_ids;old_image=base["image"];old_guide=target.guide_distance
                 reconstruct+=perf_counter()-t;t=perf_counter()
                 mapped,names,pois=renderer.render(camera,result,sec,total);writers[0].write(mapped)
                 row["road_names_shown"]=names;row["pois_shown"]=pois
                 if not args.full:
-                    view=comparison(mask,raw["image"],result["image"],sec);writers[1].write(view)
+                    view=comparison(mask,base["image"] if args.gap_bridge else raw["image"],result["image"],sec,args.gap_bridge);writers[1].write(view)
                     if i in (0,n//2,n-1):
                         if not cv2.imwrite(str(folder/f"frame_{i:04d}.png"),view):raise RuntimeError("PNG write failed")
                         if not cv2.imwrite(str(folder/f"map_{i:04d}.png"),mapped):raise RuntimeError("PNG write failed")
@@ -218,9 +255,11 @@ def run_scene(args,cap,total,start,n,folder,roads,renderer,cache,hashes,state=No
                  reused_blocks=sum(p["reason"]=="reuse" for p in plans),
                  validated_hint_blocks=sum(p["reason"]=="validated_v78_hint" for p in plans))
     for k in rows[0]:
-        if k.endswith(("1px","2px","4px","6px","_jaccard")) or k in ("scale_km","selected_edges","weak_components","road_names_shown","pois_shown"):
+        if k.endswith(("1px","2px","4px","6px","_jaccard")) or k in ("scale_km","selected_edges","weak_components","road_names_shown","pois_shown",
+             "baseline_components","baseline_display_components","display_components","baseline_thin_components","thin_components",
+             "gap_edges","gap_joins","visible_joins","gap_proposals","gap_attempts","gap_expansions"):
             summary[k]=mean([r[k] for r in rows])
-        elif k in ("guard_regressed","below_quality","blank_with_boundary"):
+        elif k in ("guard_regressed","below_quality","blank_with_boundary","gap_guard_rejected","gap_fallback"):
             summary[k]=sum(r[k] for r in rows)
     return summary,(camera,seed_prev,prev,old_image,old_guide)
 
@@ -230,7 +269,9 @@ def settings(args,hashes,n):
                 top=args.top,finalists=args.finalists,probes=args.probes,camera_slack=args.camera_slack,
                 min_f1=args.min_f1,min_f4=args.min_f4,radii=args.radii,bridges=args.bridges,
                 max_new=args.max_new,max_bridges=args.max_bridges,no_refine=args.no_refine,
-                stroke=args.stroke,graph_pois=args.graph_pois,
+                stroke=args.stroke,graph_pois=args.graph_pois,gap_bridge=args.gap_bridge,
+                gap_pixels=args.gap_pixels,gap_corridor=args.gap_corridor,gap_max_edges=args.gap_max_edges,
+                gap_max_joins=args.gap_max_joins,gap_loss2=args.gap_loss2,gap_loss4=args.gap_loss4,
                 poi_sha256=sha256_file(args.poi_csv) if args.poi_csv else None)
 
 def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
@@ -241,7 +282,7 @@ def render_full(args,cap,total,roads,renderer,cache,hashes,setup):
     step=max(1,round(args.chunk_seconds*args.fps))
     signature=settings(args,hashes,n);signature["chunk_frames"]=step
     signature["code_sha256"]={name:sha256_file(Path(__file__).with_name(name)) for name in (
-        "v80_final.py","v80_cache.py","v80_map.py","v77_direct.py","v78_coherence.py",
+        "v80_final.py","v80_cache.py","v80_map.py","v801_gap.py","v77_direct.py","v78_coherence.py",
         "v791_full.py","v791_navigation.py","v63_global.py","v70_features.py","v71_features_routing.py")}
     stamp=hashlib.sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
     mp=root/"manifest.json"
@@ -302,8 +343,9 @@ def main():
     p.add_argument("--graph-pois",action="store_true");p.add_argument("--index-cache",type=Path,default=Path("cache/v63_index"))
     p.add_argument("--full",action="store_true");p.add_argument("--resume",action="store_true")
     p.add_argument("--chunk-seconds",type=float,default=8.);p.add_argument("--output",type=Path,default=Path("output/v80_preview"))
+    add_gap_args(p)
     args=p.parse_args()
-    if (args.fps<=0 or not all(math.isfinite(v) and v>0 for v in (args.duration,args.block_seconds,args.chunk_seconds))
+    if (not valid_gap_args(args) or args.fps<=0 or not all(math.isfinite(v) and v>0 for v in (args.duration,args.block_seconds,args.chunk_seconds))
         or round(args.duration*args.fps)<1 or args.chunk_seconds<args.block_seconds
         or len(set(args.starts))!=len(args.starts) or any(not math.isfinite(s) or s<0 for s in args.starts)
         or any(not math.isfinite(s) or not 1<=s<=35 for s in args.scales_km)
