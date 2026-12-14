@@ -17,11 +17,29 @@ def args():
     return SimpleNamespace(scales_km=[6,8,10,12,16],angles=[0],top=4,finalists=2,
         probes=1,move_km=5.5,block_seconds=2.,explore_seconds=2.,
         compact_min_f1=.92,compact_min_f4=.97,max_view_overlap=.55,camera_loss=.03,
-        component_slack=.35,_tour_recent=[])
+        component_slack=.35,camera_loss_fine=.075,_tour_recent=[])
 
 class CompactTests(unittest.TestCase):
     def test_scale_bands(self):
         self.assertEqual(scale_bands([16,6,8,12,10]),[[6000.,8000.],[10000.,12000.],[16000.]])
+    def test_fine_scale_band(self):
+        self.assertEqual(scale_bands([12,4,5,6,8,10]),[[4000.,5000.],[6000.,8000.],[10000.,12000.]])
+    def test_recorded_v803_candidate(self):
+        # Exact two-probe measurements from the uploaded V8.0.3 plan (64s).
+        a=args();old=dict(samples=[
+            dict(frame=48,f1_1px=.8489969048308996,f1_2px=.9531432702074494,f1_4px=.9880159786950733,coverage_2px=.9307017543859649),
+            dict(frame=71,f1_1px=.874914582503504,f1_2px=.9622549721360865,f1_4px=.9902359641985353,coverage_2px=.9395648670427076)],
+            display_components=38.)
+        new=dict(samples=[
+            dict(frame=48,f1_1px=.8137759264825869,f1_2px=.9433901682522386,f1_4px=.9898094816127603,coverage_2px=.9307017543859649),
+            dict(frame=71,f1_1px=.8028549672561036,f1_2px=.9433716855619609,f1_4px=.9894136807817591,coverage_2px=.9129734085414988)],
+            display_components=46.)
+        a.camera_loss_fine=.045
+        self.assertFalse(comparable(old,new,a))
+        a.camera_loss_fine=.075
+        self.assertTrue(comparable(old,new,a))
+        new["samples"][1]["f1_2px"]=.90
+        self.assertFalse(comparable(old,new,a))
     def test_overlap_accounts_for_scale_and_rotation(self):
         a=(0.,0.,8000.,0.)
         self.assertAlmostEqual(overlap_fraction(a,a),1.)
@@ -68,6 +86,13 @@ class SidebarTests(unittest.TestCase):
         paths=np.array([[[-90.,0.],[-70.,0.]],[[10.,0.],[20.,0.]],[[30.,0.],[40.,0.]]])
         self.assertEqual(r.areas(paths[:1]),[("West",20.)])
         self.assertEqual(dict(r.areas(paths)),{"West":20.,"East":20.})
+    def test_area_history_is_stable(self):
+        r=FinalMap(SimpleNamespace(xy=np.zeros((0,2)),edges=np.empty((0,2),np.int64),names=[]))
+        r.remember_areas(["West","East"])
+        r.remember_areas(["East","West"])
+        self.assertEqual(r.history,["West","East"])
+        r.remember_areas(["East","North"])
+        self.assertEqual(r.history,["West","East","North"])
     def test_projection_leaves_sidebar_outside_source_art(self):
         p=project(np.array([[-4000.,0.],[4000.,0.]]),(0.,0.,8000.,0.))
         self.assertGreaterEqual(p[0,0],0);self.assertLess(p[1,0],MAP_W)
