@@ -136,11 +136,18 @@ class GlobalRoads:
         return out
 
 
-def global_screen(roads, cs, top, scales, angles):
+def global_screen(roads, cs, top, scales, angles, avoid=(), min_center_distance=0.):
     if not cs: return []
     points = np.vstack([sample(p,.018) for p,_ in cs])
     if len(points)>384: points = points[np.linspace(0,len(points)-1,384).astype(int)]
     span = roads.hi-roads.lo; coarse=[]
+    # Restrict the search itself, rather than filtering only the final top
+    # candidates (which can all cluster around the previously used area).
+    avoid=np.asarray(avoid,dtype=float).reshape(-1,2)
+    def geographically_valid(centers):
+        if not len(avoid) or min_center_distance<=0:
+            return np.ones(len(centers),dtype=bool)
+        return np.all(np.linalg.norm(centers[:,None,:]-avoid[None,:,:],axis=2)>=min_center_distance,axis=1)
     def loss(d):
         return np.minimum(d,5.).mean(axis=-1)+.65*np.mean(d>1.,axis=-1)+.20*np.mean(d>.5,axis=-1)
     for scale in scales:
@@ -150,7 +157,8 @@ def global_screen(roads, cs, top, scales, angles):
             p = transform(points,(0,0,scale,angle)); lo=roads.lo-p.min(0); hi=roads.hi-p.max(0)
             if np.any(lo>hi): continue
             grids = [np.linspace(a,b,max(1,int(np.ceil((b-a)/step))+1)) for a,b in zip(lo,hi)]
-            x,y=np.meshgrid(*grids); centers=np.column_stack((x.ravel(),y.ravel())); scores=[]
+            x,y=np.meshgrid(*grids); centers=np.column_stack((x.ravel(),y.ravel())); centers=centers[geographically_valid(centers)]; scores=[]
+            if not len(centers): continue
             for i in range(0,len(centers),256): scores.extend(loss(roads.distances(centers[i:i+256,None,:]+p)/tol))
             scores=np.asarray(scores); k=min(len(scores),max(8,top)); indices=np.argpartition(scores,k-1)[:k]
             coarse.extend((float(scores[i]),(float(centers[i,0]),float(centers[i,1]),float(scale),float(angle))) for i in indices)
@@ -173,7 +181,7 @@ def global_screen(roads, cs, top, scales, angles):
                 if not min(angles)<=angle<=max(angles): continue
                 p=transform(points,(0,0,scale,angle)); centers=np.array([(x+i*step,y+j*step) for i in (-1,0,1) for j in (-1,0,1)])
                 valid=np.all(centers+p.min(0)>=roads.lo,axis=1)&np.all(centers+p.max(0)<=roads.hi,axis=1)
-                centers=centers[valid]
+                centers=centers[valid & geographically_valid(centers)]
                 if not len(centers): continue
                 scores=loss(roads.distances(centers[:,None,:]+p)/tol)
                 refined.extend((float(v),(float(cx),float(cy),float(scale),float(angle))) for v,(cx,cy) in zip(scores,centers))
