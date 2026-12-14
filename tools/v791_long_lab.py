@@ -43,7 +43,16 @@ def select_camera(roads,cache,targets,features,a,b,previous,args):
         for j in np.unique(np.rint(np.linspace(0,len(xx)-1,min(48,len(xx)))).astype(int)) if len(xx) else []:
             pool.append(((np.array([[xx[j],yy[j]]],float)-[239.5,179.5])*[1/WIDTH,-1/WIDTH],False))
     scales=sorted(set(v*1000 for v in args.scales_km))
-    # Test at least one candidate at EVERY requested exact scale.
+    # Production can keep a verified good camera instead of searching the city again.
+    # Benchmark mode always attempts each requested scale independently.
+    prior={}
+    if getattr(args,"full",False) and previous is not None and previous[2] in scales:
+        p=cache.get(previous)
+        prior={i:solve(p,targets[i],features[i],args) for i in ids}
+        ms=[v["metrics"] for v in prior.values() if v["metrics"]["f1_2px"] is not None]
+        if all(m["f1_2px"]>=args.reuse_min_f1 and m["f1_4px"]>=args.reuse_min_f4 for m in ms):
+            return previous,dict(start_frame=a,end_frame=b,camera=list(previous),probes=ids,
+                                 reused=True,candidates=[]),prior
     candidates=[previous] if previous is not None and previous[2] in scales else []
     if pool:
         for scale in scales:
@@ -57,7 +66,7 @@ def select_camera(roads,cache,targets,features,a,b,previous,args):
         p=cache.get(c); values=[]; fine=[]; coarse=[]; routes=[]; longest=[]
         solutions[c]={}
         for i in ids:
-            result=solve(p,targets[i],features[i],args)
+            result=prior[i] if c==previous and i in prior else solve(p,targets[i],features[i],args)
             solutions[c][i]=result
             routes.append(result["route_count"]); longest.append(result["longest_route_m"])
             m=result["metrics"]
@@ -75,7 +84,7 @@ def select_camera(roads,cache,targets,features,a,b,previous,args):
     if not ranked: raise RuntimeError("No valid street-scale camera")
     ranked.sort(key=lambda r:r["score"],reverse=True)
     winner=tuple(ranked[0]["camera"])
-    return winner,dict(start_frame=a,end_frame=b,camera=list(winner),probes=ids,candidates=ranked),solutions[winner]
+    return winner,dict(start_frame=a,end_frame=b,camera=list(winner),probes=ids,reused=False,candidates=ranked),solutions[winner]
 
 def comparison(mask,direct,route,sec):
     def art(m):
@@ -163,6 +172,7 @@ def run_scene(args,cap,total,start,directory,roads,renderer,initial_camera=None,
                  planning_seconds=planning,routing_seconds=routing,render_seconds=rendering,
                  total_seconds=extraction+planning+routing+rendering,
                  camera_changes=sum(x["camera"]!=y["camera"] for x,y in zip(plans,plans[1:])),
+                 camera_reused_blocks=sum(p.get("reused",False) for p in plans),
                  max_routes=max(r["route_count"] for r in rows),
                  single_route_frames=sum(r["route_count"]==1 for r in rows),
                  blank_with_boundary=sum(r["blank_with_boundary"] for r in rows),
@@ -198,6 +208,8 @@ def main():
     p.add_argument("--full",action="store_true",help="Render the full source with resumable chunks")
     p.add_argument("--resume",action="store_true",help="Resume an existing full-render output")
     p.add_argument("--chunk-seconds",type=float,default=8.)
+    p.add_argument("--reuse-min-f1",type=float,default=.60)
+    p.add_argument("--reuse-min-f4",type=float,default=.78)
     args=p.parse_args()
     if (not all(math.isfinite(v) and v>0 for v in (args.duration,args.block_seconds)) or args.fps<=0
         or round(args.duration*args.fps)<1 or len(set(args.starts))!=len(args.starts)
@@ -206,7 +218,8 @@ def main():
         or any(not math.isfinite(a) or abs(a)>30 for a in args.angles)
         or not 1<=args.top<=8 or not 1<=args.probes<=9 or not 1<=args.max_routes<=64
         or not 3<=args.corridor<=12 or not 6<=args.anchor_step<=30 or not 1<=args.lookahead<=5
-        or not 0<=args.camera_slack<=.1 or not 1<=args.cache_cameras<=4):
+        or not 0<=args.camera_slack<=.1 or not 1<=args.cache_cameras<=4
+        or not 0<=args.reuse_min_f1<=1 or not 0<=args.reuse_min_f4<=1):
         p.error("Invalid benchmark settings")
     if args.poi_csv and not args.poi_source: p.error("--poi-source is required with --poi-csv")
     if args.resume and not args.full: p.error("--resume requires --full")
