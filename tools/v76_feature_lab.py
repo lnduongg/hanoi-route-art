@@ -333,10 +333,10 @@ def run_scene(args, cap, total, start, directory, regions, factory, cart):
     (directory/"metrics.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print(f"[SCENE] {start:g}s | F1@4px {summary['source_all_f1_4px']} | "
           f"particles {summary['particle_matched']} new + {summary['particle_shared']} shared / {summary['particle_targets']} | "
-          f"V7.3 F1@4px {summary['v73_all_f1_4']} | "
-          f"primary kept {summary['v75_primary_kept']} | closed recovered {summary['v75_closed_kept']} | "
-          f"thin recovered {summary['v75_thin_kept']} | regressed {summary['v75_guard_regressed']} | "
-          f"edge candidates {summary['v75_primary_candidates']} primary + {summary['v75_thin_candidates']} thin | camera proxies {camera_attempts} | "
+          f"V7.5 same-camera F1@4px {summary['v76_control_all_f1_4']} | "
+          f"local kept {summary['v76_local_kept']} | closed recovered {summary['v76_closed_kept']} | "
+          f"reuse kept {summary['v76_reuse_kept']} | regressed {summary['v76_guard_regressed']} | "
+          f"candidate frame solves {candidate_frame_solves} | camera proxies {camera_attempts} | "
           f"planning {planning:.2f}s + details {detail_time:.2f}s + camera proxies {camera_time:.2f}s",flush=True)
     return summary
 
