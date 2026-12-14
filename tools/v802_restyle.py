@@ -8,7 +8,7 @@ from v63_global import GlobalRoads
 from v76_feature_lab import open_writer,publish_video,sha256_file
 from v791_full import stitch,write_json
 from v791_navigation import read_pois,read_graph_pois
-from v80_map import FinalMap,W,H,DRAW_W
+from v80_map import FinalMap,W,H,MAP_W,DRAW_W,CREDITS
 from v802_districts import DEFAULT_BOUNDARIES
 
 def archive(folder,count,num_edges):
@@ -59,7 +59,7 @@ def main():
                 frame,_,_=renderer.render(camera,{"paths":paths},(start+i)/fps,n/fps)
                 writer.write(frame)
                 if not centers or camera!=tuple(centers[-1]["camera"]):
-                    info=renderer.district_context.describe(camera,W,H,DRAW_W)
+                    info=renderer.district_context.describe(camera,MAP_W,H,DRAW_W)
                     centers.append(dict(frame=start+i,timestamp=(start+i)/fps,camera=list(camera),
                                         center_district=info["center_district"],visible_districts=info["visible_districts"]))
             writer.release();publish_video(tmp,final,count)
@@ -68,6 +68,7 @@ def main():
         parts.append(final);start+=count
         print(f"[RESTYLE] {start}/{n} frames",flush=True)
     final,audio=stitch(root,parts,args.video,fps,n)
+    (root/"credits.txt").write_text(CREDITS,encoding="utf-8")
     write_json(root/"report.json",dict(complete=True,profile="v802_restyle",frames=n,fps=fps,
         source_sha256=hashes[0],graph_sha256=hashes[1],boundaries_sha256=sha256_file(args.boundaries),
         original_render=str(args.baseline),camera_changes=max(0,len(centers)-1),locations=centers,
